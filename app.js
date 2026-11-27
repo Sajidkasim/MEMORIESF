@@ -3,7 +3,6 @@
 const icons = {
   brand: '<path d="M12 20 5.5 14a4.1 4.1 0 0 1 6-5.6l.5.5.5-.5a4.1 4.1 0 0 1 6 5.6Z"/><path d="M12 2v3m-1.5-1.5h3m6 1v3m-1.5-1.5h3"/>',
   heart: '<path d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/>',
-  book: '<path d="M12 6c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v13"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 2.3 2 .9 2.2-1 2.8 2.8-1 2.2.9 2L23 13v2l-2.4.8-.9 2 1 2.2-2.2 2.2-2.2-1-2 .8L13 24" transform="translate(1.8 -.1) scale(.85)"/><path d="m9.7 19.4-1.8-.7-1.8.8-1.9-1.9.9-1.9-.8-1.7-2-.7v-2.7l2-.7.8-1.7-.9-1.9 1.9-1.9 1.9.9 1.7-.8" />',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
   moon: '<path d="M20.5 15.8A9 9 0 0 1 8.2 3.5 9 9 0 1 0 20.5 15.8Z"/>',
@@ -13,32 +12,47 @@ const icons = {
   "chevron-right": '<path d="m9 18 6-6-6-6"/>',
   "chevron-down": '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   edit: '<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11Z"/>',
   pin: '<path d="M20 10c0 6-8 11-8 11s-8-5-8-11a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   letter: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6M4 17l5-5m11 5-5-5"/>',
-  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 16-5-5-8 10"/>'
+  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 16-5-5-8 10"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
+  spark: '<path d="m12 3 2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1Z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4m8-4v4M3 10h18"/>',
+  download: '<path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>'
 };
 
-const START_YEAR = 2013;
+const DEFAULT_START_YEAR = 2013;
 const CURRENT_YEAR = new Date().getFullYear();
-const ANNIVERSARY = "2013-12-06";
-const YEARS = Array.from({ length: CURRENT_YEAR - START_YEAR + 1 }, (_, index) => CURRENT_YEAR - index);
+const DEFAULT_ANNIVERSARY = "2013-12-06";
 const MONTHS = Array.from({ length: 12 }, (_, index) =>
   new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" }).format(Date.UTC(2020, index, 1))
 );
-const SEASONS = { Spring: 3, Summer: 6, Autumn: 9, Winter: 12 };
+const SEASONS = { Spring: 4, Summer: 7, Autumn: 10, Winter: 12 };
+const SEASON_NAMES = Object.keys(SEASONS);
 const MAX_PHOTOS = 6;
+const UNLOCK_GRACE_MS = 15 * 60 * 1000;
+const UNLOCK_STORAGE_KEY = "memories-sf-unlocked-at";
+const DRAFT_STORAGE_KEY = "memories-sf-editor-draft";
 const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const $ = (selector) => document.querySelector(selector);
 const reader = $("#reader-dialog");
+const readerInner = $("#reader-inner");
 const editor = $("#editor-dialog");
 const settings = $("#settings-dialog");
+const yearsDialog = $("#years-dialog");
+const searchDialog = $("#search-dialog");
+const mapDialog = $("#map-dialog");
 const form = $("#memory-form");
 
 function icon(name) {
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+}
+
+function withIcon(node, name) {
+  node.innerHTML = icon(name);
+  return node;
 }
 
 function element(tag, className, content) {
@@ -52,145 +66,393 @@ function photo(name) {
   return `assets/${name}.jpg`;
 }
 
-function sample(id, title, date, author, story, ...photos) {
-  return { id, title, date, author, story, photos: photos.map(photo), sample: true };
+function sample(id, title, date, author, story, extras, ...photos) {
+  return {
+    id,
+    title,
+    date,
+    author,
+    story,
+    photos: photos.map(photo),
+    milestone: Boolean(extras?.milestone),
+    partnerNote: extras?.partnerNote ?? null,
+    sample: true
+  };
 }
 
 function initialState() {
   const memories = [
-    { id: "our-beginning", title: "Where it all began", date: { mode: "day", value: ANNIVERSARY }, author: "Sajid & Flaka", story: "The day we met and got together.", photos: [photo("december")], sample: false },
-    sample("slow", "A little slower by the lake", { mode: "day", value: "2026-09-13" }, "Flaka", "The light went soft, the boats came in, and we decided dinner could wait a little longer.", "lake-como", "ferry"),
-    sample("coffee", "Coffee in the sun", { mode: "month", year: 2026, month: 5 }, "Sajid", "We found the little table by the window and stayed for a second cup.", "coffee"),
-    sample("coast", "The long way back", { mode: "month", year: 2026, month: 3 }, "Flaka", "We took the coastal path home. Windy, cold, and worth it.", "coast"),
-    sample("ferry", "The last ferry", { mode: "season", year: 2025, season: "Summer" }, "Sajid", "The sky had already gone pink by the time we made it to the crossing.", "ferry"),
-    sample("chairs", "Two chairs in the sun", { mode: "season", year: 2024, season: "Spring" }, "Flaka", "We brought the chairs outside and spent an entire afternoon talking.", "garden"),
-    sample("rain", "A rainy evening out", { mode: "month", year: 2022, month: 12 }, "Sajid", "We stopped under the lights to wait for the rain to pass.", "december"),
-    sample("window", "The table by the window", { mode: "year", year: 2019 }, "Flaka", "Somehow, we always ended up at the same little spot.", "coffee"),
-    sample("summer", "A summer by the sea", { mode: "season", year: 2016, season: "Summer" }, "Flaka", "The sand was still warm when we headed back along the path.", "coast", "ferry"),
-    sample("harbour", "Along the harbour", { mode: "month", year: 2014, month: 8 }, "Sajid", "We watched the boats and made plans for the next time.", "lake-como")
+    {
+      id: "our-beginning",
+      title: "Where it all began",
+      date: { mode: "day", value: DEFAULT_ANNIVERSARY },
+      author: "Sajid & Flaka",
+      story: "The day we met and got together.",
+      photos: [photo("december")],
+      milestone: true,
+      partnerNote: null,
+      sample: false
+    },
+    sample("slow", "A little slower by the lake", { mode: "day", value: "2026-09-13" }, "Flaka", "The light went soft, the boats came in, and we decided dinner could wait a little longer.", { milestone: true }, "lake-como", "ferry"),
+    sample("coffee", "Coffee in the sun", { mode: "month", year: 2026, month: 5 }, "Sajid", "We found the little table by the window and stayed for a second cup—long enough to forget what else we had planned that morning.", {}),
+    sample("coast", "The long way back", { mode: "month", year: 2026, month: 3 }, "Flaka", "We took the coastal path home. Windy, cold, and worth it.", {}, "coast"),
+    sample("ferry", "The last ferry", { mode: "season", year: 2025, season: "Summer" }, "Sajid", "The sky had already gone pink by the time we made it to the crossing.", {}, "ferry"),
+    sample("chairs", "Two chairs in the sun", { mode: "season", year: 2024, season: "Spring" }, "Flaka", "We brought the chairs outside and spent an entire afternoon talking.", {}, "garden"),
+    sample("rain", "A rainy evening out", { mode: "month", year: 2022, month: 12 }, "Sajid", "We stopped under the lights to wait for the rain to pass.", {}, "december"),
+    sample("window", "The table by the window", { mode: "year", year: 2019 }, "Flaka", "Somehow, we always ended up at the same little spot.", {}, "coffee"),
+    sample("summer", "A summer by the sea", { mode: "season", year: 2016, season: "Summer" }, "Flaka", "The sand was still warm when we headed back along the path.", { partnerNote: { author: "Sajid", text: "You still had sand in your shoes on the train home and laughed the whole way back." } }, "coast", "ferry"),
+    sample("harbour", "Along the harbour", { mode: "month", year: 2014, month: 8 }, "Sajid", "We watched the boats and made plans for the next time.", {}, "lake-como")
   ];
-  return { memories, anniversary: ANNIVERSARY, author: "Sajid" };
+  return {
+    memories,
+    anniversary: DEFAULT_ANNIVERSARY,
+    author: "Sajid",
+    coverPhoto: null,
+    lockEnabled: true,
+    personalised: false
+  };
 }
 
 let state = initialState();
-let database;
+let database = null;
 let selectedMemory = null;
 let editingId = null;
 let draftPhotos = [];
-let dateDrafts;
-let activePrecision;
+let pendingCoverPhoto = undefined;
+let dateDrafts = new Map();
+let activePrecision = "day";
+let detectedExifDate = null;
 let busy = false;
 let photoTask = null;
+let letterDraft = false;
 let toastTimer;
 
-const VAULT_KEY = "local-vault";
+let filter = "all";
+let searchChip = "all";
+let activeYear = CURRENT_YEAR;
+let yearList = [];
+const yearScrollOffsets = new Map();
+const photoUrlCache = new Map();
+const photoThumbCache = new Map();
+
+/* ------------------------------------------------------------------
+   IndexedDB v2 (Separated Metadata Vault + Dedicated Photo Store)
+------------------------------------------------------------------ */
 
 function connectDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("evermore-journal", 2);
-    const notice = setTimeout(() => {
-      $("#entrance-error").textContent = "If the journal is open in another tab, close that tab to finish updating.";
-    }, 5000);
     request.onupgradeneeded = () => {
-      const database = request.result;
-      const vault = database.objectStoreNames.contains("vault")
-        ? request.transaction.objectStore("vault") : database.createObjectStore("vault");
-      const records = database.createObjectStore("memories", { keyPath: "id" });
-      records.createIndex("sample", "sampleKey");
-      const legacy = vault.get(VAULT_KEY);
-      legacy.onsuccess = () => {
-        if (!legacy.result) return;
-        const { memories, ...metadata } = legacy.result;
-        for (const memory of memories ?? []) putMemory(records, memory);
-        vault.put(metadata, VAULT_KEY);
-      };
-    };
-    request.onsuccess = () => {
-      clearTimeout(notice);
-      $("#entrance-error").textContent = "";
       const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
+      if (!db.objectStoreNames.contains("vault")) db.createObjectStore("vault");
+      if (!db.objectStoreNames.contains("photos")) db.createObjectStore("photos");
     };
-    request.onerror = () => {
-      clearTimeout(notice);
-      reject(request.error);
-    };
-    request.onblocked = () => {
-      clearTimeout(notice);
-      $("#entrance-error").textContent = "Close other journal tabs to finish updating. This tab will continue automatically.";
-    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Vault storage is busy"));
   });
 }
 
-function putMemory(store, memory) {
-  store.put({ ...memory, sampleKey: memory.sample ? 1 : 0 });
-}
-
-function storedState() {
+function idbGet(storeName, key) {
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(["vault", "memories"]);
-    const metadata = transaction.objectStore("vault").get(VAULT_KEY);
-    const records = transaction.objectStore("memories").getAll();
-    transaction.oncomplete = () => {
-      resolve(metadata.result ? { ...metadata.result, memories: records.result } : null);
-    };
-    transaction.onabort = () => reject(transaction.error);
+    const request = database.transaction(storeName).objectStore(storeName).get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
   });
 }
 
-async function persist({ record, removeId, clearSamples, settings: updates }) {
-  if (!database) throw new Error("Storage unavailable");
-  const metadata = await new Promise((resolve, reject) => {
-    const transaction = database.transaction(["vault", "memories"], "readwrite");
-    const vault = transaction.objectStore("vault");
-    const records = transaction.objectStore("memories");
-    const existing = vault.get(VAULT_KEY);
-    let nextMetadata;
-    existing.onsuccess = () => {
-      let metadata = existing.result;
-      if (!metadata) {
-        const { memories, ...defaults } = initialState();
-        metadata = defaults;
-        for (const memory of memories) putMemory(records, memory);
-      }
-      nextMetadata = { ...metadata, ...updates };
-      if (!existing.result || updates) vault.put(nextMetadata, VAULT_KEY);
-      if (record) putMemory(records, record);
-      if (removeId) records.delete(removeId);
-      if (clearSamples) {
-        const samples = records.index("sample").getAllKeys(1);
-        samples.onsuccess = () => {
-          for (const id of samples.result) records.delete(id);
-        };
-      }
-    };
-    transaction.oncomplete = () => resolve(nextMetadata);
-    transaction.onabort = () => reject(transaction.error);
+function idbPut(storeName, key, value) {
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(storeName, "readwrite");
+    tx.objectStore(storeName).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
   });
-  let memories = state.memories;
-  if (record || removeId || clearSamples) {
-    memories = memories.filter((memory) => memory.id !== (record?.id ?? removeId) && (!clearSamples || !memory.sample));
-    if (record) memories.push(record);
+}
+
+function idbGetAllEntries(storeName) {
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction(storeName);
+    const store = tx.objectStore(storeName);
+    const keysReq = store.getAllKeys();
+    const valsReq = store.getAll();
+    tx.oncomplete = () => {
+      const result = new Map();
+      keysReq.result.forEach((key, i) => result.set(key, valsReq.result[i]));
+      resolve(result);
+    };
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function persist(update) {
+  if (!database) throw new Error("Storage unavailable");
+  state = await new Promise((resolve, reject) => {
+    const tx = database.transaction("vault", "readwrite");
+    const vault = tx.objectStore("vault");
+    const request = vault.get("local-vault");
+    let next;
+    request.onsuccess = () => {
+      next = update(request.result ?? state);
+      vault.put(next, "local-vault");
+    };
+    tx.oncomplete = () => resolve(next);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function makeId(prefix = "p") {
+  const nums = Array.from(crypto.getRandomValues(new Uint32Array(3)), (n) => n.toString(16));
+  return `${prefix}-${nums.join("-")}`;
+}
+
+async function dataUrlToBlob(dataUrl) {
+  const response = await fetch(dataUrl);
+  return response.blob();
+}
+
+async function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const readerObj = new FileReader();
+    readerObj.onload = () => resolve(readerObj.result);
+    readerObj.onerror = () => reject(readerObj.error);
+    readerObj.readAsDataURL(blob);
+  });
+}
+
+async function hashBlob(blob) {
+  try {
+    const buffer = await blob.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buffer);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
   }
-  state = { ...metadata, memories };
+}
+
+async function hydratePhotoCache() {
+  if (!database) return;
+  try {
+    const entries = await idbGetAllEntries("photos");
+    for (const [id, record] of entries) {
+      if (!record?.blob) continue;
+      if (!photoUrlCache.has(id)) photoUrlCache.set(id, URL.createObjectURL(record.blob));
+      if (record.thumbBlob && !photoThumbCache.has(id)) {
+        photoThumbCache.set(id, URL.createObjectURL(record.thumbBlob));
+      }
+    }
+  } catch {
+    // Non-fatal; fallback reads on demand
+  }
+}
+
+async function migrateLegacyPhotos(saved) {
+  if (!saved || !database) return saved;
+  let changed = false;
+  const migrateRef = async (ref) => {
+    if (typeof ref === "string" && ref.startsWith("data:image/")) {
+      const blob = await dataUrlToBlob(ref);
+      const id = makeId("img");
+      const hash = await hashBlob(blob);
+      await idbPut("photos", id, { blob, thumbBlob: blob, hash });
+      photoUrlCache.set(id, URL.createObjectURL(blob));
+      photoThumbCache.set(id, photoUrlCache.get(id));
+      changed = true;
+      return `idb:${id}`;
+    }
+    return ref;
+  };
+  const memories = [];
+  for (const memory of saved.memories ?? []) {
+    const nextPhotos = [];
+    for (const ref of memory.photos ?? []) nextPhotos.push(await migrateRef(ref));
+    memories.push({ milestone: false, partnerNote: null, ...memory, photos: nextPhotos });
+  }
+  const coverPhoto = saved.coverPhoto ? await migrateRef(saved.coverPhoto) : null;
+  const merged = {
+    anniversary: DEFAULT_ANNIVERSARY,
+    author: "Sajid",
+    lockEnabled: true,
+    personalised: false,
+    ...saved,
+    coverPhoto,
+    memories
+  };
+  if (changed) {
+    await idbPut("vault", "local-vault", merged);
+  }
+  return merged;
+}
+
+function resolvePhotoSrc(ref, preferThumb = false) {
+  if (!ref) return "";
+  if (ref === "assets/lake.jpg") return "assets/lake-como.jpg";
+  if (ref.startsWith("idb:")) {
+    const id = ref.slice(4);
+    if (preferThumb && photoThumbCache.has(id)) return photoThumbCache.get(id);
+    if (photoUrlCache.has(id)) return photoUrlCache.get(id);
+    return "";
+  }
+  return ref;
+}
+
+function displayImage(ref, className = "", loading = "eager", preferThumb = false) {
+  const img = element("img", className);
+  img.alt = "";
+  img.loading = loading;
+  img.draggable = false;
+  const src = resolvePhotoSrc(ref, preferThumb);
+  if (src) {
+    img.src = src;
+  } else if (ref?.startsWith("idb:") && database) {
+    const id = ref.slice(4);
+    idbGet("photos", id).then((record) => {
+      if (!record?.blob) return;
+      const fullUrl = photoUrlCache.get(id) ?? URL.createObjectURL(record.blob);
+      photoUrlCache.set(id, fullUrl);
+      const thumbUrl = record.thumbBlob ? (photoThumbCache.get(id) ?? URL.createObjectURL(record.thumbBlob)) : fullUrl;
+      photoThumbCache.set(id, thumbUrl);
+      img.src = preferThumb ? thumbUrl : fullUrl;
+    }).catch(() => {});
+  }
+  return img;
+}
+
+/* ------------------------------------------------------------------
+   Zero-Dependency JPEG EXIF Date Reader
+------------------------------------------------------------------ */
+
+async function extractExifDate(file) {
+  try {
+    const slice = await file.slice(0, 131072).arrayBuffer();
+    const view = new DataView(slice);
+    if (view.byteLength < 12 || view.getUint16(0, false) !== 0xffd8) return null;
+    let offset = 2;
+    while (offset + 4 < view.byteLength) {
+      const marker = view.getUint16(offset, false);
+      offset += 2;
+      if (marker === 0xffe1) {
+        if (view.getUint32(offset + 2, false) !== 0x45786966) return null; // "Exif"
+        const tiffStart = offset + 8;
+        const little = view.getUint16(tiffStart, false) === 0x4949;
+        const firstIfd = view.getUint32(tiffStart + 4, little);
+        const readAscii = (pos, count) => {
+          let out = "";
+          for (let i = 0; i < count && pos + i < view.byteLength; i++) {
+            const ch = view.getUint8(pos + i);
+            if (!ch) break;
+            out += String.fromCharCode(ch);
+          }
+          return out;
+        };
+        const parseIfd = (ifdOffset) => {
+          if (ifdOffset + 2 > view.byteLength) return {};
+          const entries = view.getUint16(ifdOffset, little);
+          const found = {};
+          for (let i = 0; i < entries; i++) {
+            const entry = ifdOffset + 2 + i * 12;
+            if (entry + 12 > view.byteLength) break;
+            const tag = view.getUint16(entry, little);
+            const count = view.getUint32(entry + 4, little);
+            const valueOffset = view.getUint32(entry + 8, little);
+            if (tag === 0x8769) found.exifPtr = tiffStart + valueOffset;
+            if (tag === 0x9003 || tag === 0x0132) {
+              const raw = readAscii(tiffStart + valueOffset, Math.min(count, 24));
+              const match = raw.match(/^(\d{4}):(\d{2}):(\d{2})/);
+              if (match) found[tag] = `${match[1]}-${match[2]}-${match[3]}`;
+            }
+          }
+          return found;
+        };
+        const ifd0 = parseIfd(tiffStart + firstIfd);
+        if (ifd0.exifPtr) {
+          const exif = parseIfd(ifd0.exifPtr);
+          if (exif[0x9003]) return exif[0x9003];
+        }
+        return ifd0[0x0132] ?? null;
+      }
+      if ((marker & 0xff00) !== 0xff00) break;
+      const size = view.getUint16(offset, false);
+      offset += size;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function processPhotoFile(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+
+    const makeBlob = (maxSide, quality) => new Promise((resolve, reject) => {
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#faf7f0";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Encode failed"))), "image/jpeg", quality);
+    });
+
+    const [blob, thumbBlob] = await Promise.all([makeBlob(1600, 0.86), makeBlob(560, 0.8)]);
+    const hash = await hashBlob(blob);
+    const id = makeId("img");
+    if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
+    photoUrlCache.set(id, URL.createObjectURL(blob));
+    photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
+    return { ref: `idb:${id}`, hash };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Dates, Years & Helpers
+------------------------------------------------------------------ */
+
+function anniversaryStartYear() {
+  const y = Number(String(state.anniversary || DEFAULT_ANNIVERSARY).slice(0, 4));
+  return Number.isFinite(y) && y >= 1950 ? y : DEFAULT_START_YEAR;
+}
+
+function allVaultYears() {
+  const memoryYears = state.memories.map((m) => dateParts(m.date)[0]).filter(Boolean);
+  const start = Math.min(anniversaryStartYear(), DEFAULT_START_YEAR, ...memoryYears);
+  const end = Math.max(CURRENT_YEAR, ...memoryYears);
+  const list = [];
+  for (let y = end; y >= start; y--) list.push(y);
+  return list;
 }
 
 function dateParts(date) {
-  if (date.mode === "day") return date.value.split("-").map(Number);
+  if (!date) return [CURRENT_YEAR, 0, 0];
+  if (date.mode === "day" && date.value) return date.value.split("-").map(Number);
   return [
-    date.year,
-    date.mode === "season" ? SEASONS[date.season] : date.month ?? 0,
+    date.year || CURRENT_YEAR,
+    date.mode === "season" ? (SEASONS[date.season] ?? 6) : (date.month ?? 0),
     0
   ];
 }
 
 function dateLabel(date) {
   const [yearNumber, month, day] = dateParts(date);
-  if (date.mode === "day") return `${day} ${MONTHS[month - 1]} ${yearNumber}`;
-  if (date.mode === "month") return `${MONTHS[month - 1]} ${yearNumber}`;
+  if (date.mode === "day" && day && month) return `${day} ${MONTHS[month - 1]} ${yearNumber}`;
+  if (date.mode === "month" && month) return `${MONTHS[month - 1]} ${yearNumber}`;
   if (date.mode === "season") return `${date.season} ${yearNumber}`;
   return String(yearNumber);
+}
+
+function groupLabel(date) {
+  if (date.mode === "season") return date.season;
+  if (date.mode === "year") return "That year";
+  const [, month] = dateParts(date);
+  return MONTHS[month - 1] ?? "Memories";
 }
 
 function sortValue(memory) {
@@ -202,41 +464,50 @@ function countLabel(count) {
   return count === 1 ? "1 memory" : `${count} memories`;
 }
 
-function withIcon(node, name) {
-  node.innerHTML = icon(name);
-  return node;
-}
-
-function imageSource(src) {
-  return src === "assets/lake.jpg" ? "assets/lake-como.jpg" : src;
-}
-
-function displayImage(src, className = "", loading = "eager") {
-  const img = element("img", className);
-  // Keep the original sample path usable for entries saved in the earlier beta.
-  img.src = imageSource(src);
-  img.alt = "";
-  img.loading = loading;
-  img.draggable = false;
-  return img;
-}
-
 function memoryPhotos(memory) {
-  return memory.sample && memory.id === "coffee" ? [] : memory.photos;
+  return memory.photos ?? [];
 }
 
 function memoryKind(memory) {
   return memoryPhotos(memory).length ? "photo" : "letter";
 }
 
-let filter = "all";
-let clockTimer;
-let clockStart = new Date();
-let calendarDuration = [];
-let lastClockDay = "";
-let previousParts = [];
-const clockDigits = [...document.querySelectorAll("[data-clock]")];
-const dayMs = 86_400_000;
+function authorMonogram(author) {
+  if (!author) return "";
+  if (author.includes("&")) return "S·F";
+  return author.trim()[0].toUpperCase();
+}
+
+function isAnniversaryMemory(memory) {
+  if (memory.id === "our-beginning") return true;
+  if (memory.date.mode !== "day" || !memory.date.value || !state.anniversary) return false;
+  return memory.date.value.slice(5) === state.anniversary.slice(5);
+}
+
+function slideChoice(group, buttons, value, attribute) {
+  buttons.forEach((button, index) => {
+    const isSelected = button.dataset[attribute] === value;
+    button.setAttribute("aria-pressed", String(isSelected));
+    if (isSelected) group.style.setProperty("--choice", index);
+  });
+}
+
+function notify(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 3000);
+}
+
+function setBusy(value) {
+  busy = value;
+  document.querySelectorAll(".form-footer button, #clear-samples").forEach((button) => { button.disabled = value; });
+}
+
+/* ------------------------------------------------------------------
+   Home Photo Carousel & Calm 1-Second Relationship Clock
+------------------------------------------------------------------ */
 
 function carousel(track, onSelect) {
   let index = -1;
@@ -254,10 +525,10 @@ function carousel(track, onSelect) {
       const surface = slide.firstElementChild;
       const delta = Math.max(-1, Math.min(1, closest + offset - position));
       const distance = Math.abs(delta);
-      surface.style.setProperty("--pull", `${delta * -9}px`);
-      surface.style.setProperty("--lift", `${distance * 11}px`);
-      surface.style.setProperty("--settle", String(1 - distance * .045));
-      surface.style.setProperty("--presence", String(1 - distance * .22));
+      surface.style.setProperty("--pull", `${delta * -8}px`);
+      surface.style.setProperty("--lift", `${distance * 10}px`);
+      surface.style.setProperty("--settle", String(1 - distance * 0.04));
+      surface.style.setProperty("--presence", String(1 - distance * 0.2));
       nearby.add(surface);
     }
     for (const surface of styled) {
@@ -308,7 +579,7 @@ function carousel(track, onSelect) {
     const nextStride = second ? second.offsetLeft - first.offsetLeft : track.clientWidth;
     if (nextStride === stride) return;
     stride = nextStride;
-    move(index, false);
+    move(Math.max(0, index), false);
   }
 
   new ResizeObserver(measure).observe(track);
@@ -321,6 +592,7 @@ function carousel(track, onSelect) {
     event.preventDefault();
     move(index + offset);
   });
+
   return {
     move,
     step: (amount) => move(index + amount),
@@ -336,113 +608,14 @@ function carousel(track, onSelect) {
   };
 }
 
-function updateCarouselControls(prefix, index, total, status) {
-  const controls = $(`.${prefix}-controls`);
+const homeTrack = $("#home-photos");
+const homeCarousel = carousel(homeTrack, (index, total) => {
+  const controls = $(".home-controls");
   controls.hidden = total < 2;
   controls.firstElementChild.disabled = index <= 0;
   controls.lastElementChild.disabled = index >= total - 1;
-  status.textContent = total ? `${index + 1} of ${total}` : "";
-}
-
-const timeline = $("#memory-timeline");
-const homeTrack = $("#home-photos");
-const memoryCarousel = carousel(timeline, showChapter);
-const homeCarousel = carousel(homeTrack, (index, total) => {
-  updateCarouselControls("home", index, total, $("#home-photo-position"));
+  $("#home-photo-position").textContent = total ? `${index + 1} of ${total}` : "";
 });
-
-function slideChoice(group, buttons, value, attribute) {
-  buttons.forEach((button, index) => {
-    const isSelected = button.dataset[attribute] === value;
-    button.setAttribute("aria-pressed", String(isSelected));
-    if (isSelected) group.style.setProperty("--choice", index);
-  });
-}
-
-let chapterYear = CURRENT_YEAR;
-let chapterGroups = new Map();
-let measuredChapter;
-
-function sizeChapter() {
-  if (measuredChapter) timeline.style.height = `${measuredChapter.offsetHeight}px`;
-}
-const chapterResize = new ResizeObserver(sizeChapter);
-
-function fillChapter(index) {
-  const chapter = timeline.children[index]?.firstElementChild;
-  if (!chapter || chapter.hasChildNodes()) return;
-  const yearNumber = YEARS[index];
-  const memories = chapterGroups.get(yearNumber) ?? [];
-  const header = element("header", "chapter-head");
-  header.append(element("h2", "", yearNumber), element("span", "", countLabel(memories.length)));
-  chapter.append(header, ...memories.map(renderMemory));
-  if (!memories.length) {
-    const empty = element("div", "timeline-empty");
-    const title = filter === "all" ? "A blank page" : filter === "photo" ? "No photos this year" : "No letters this year";
-    const add = element("button", "subtle", `Add to ${yearNumber}`);
-    add.type = "button";
-    add.dataset.action = "add";
-    empty.append(element("h3", "", title), add);
-    chapter.append(empty);
-  }
-}
-
-function showChapter(index) {
-  chapterYear = YEARS[index];
-  for (const offset of [0, -1, 1]) fillChapter(index + offset);
-  chapterResize.disconnect();
-  measuredChapter = timeline.children[index].firstElementChild;
-  chapterResize.observe(measuredChapter);
-  sizeChapter();
-  $("#memory-position").textContent = chapterYear;
-  for (const button of document.querySelectorAll("[data-memory-step]")) {
-    button.disabled = !YEARS[index + Number(button.dataset.memoryStep)];
-  }
-  const photo = measuredChapter.querySelector("img");
-  if (photo) photo.loading = "eager";
-}
-
-function renderTimeline(targetId, animateFrom) {
-  const target = state.memories.find(({ id }) => id === targetId);
-  if (target) chapterYear = dateParts(target.date)[0];
-  chapterGroups = new Map(YEARS.map((yearNumber) => [yearNumber, []]));
-  for (const memory of [...state.memories].sort((a, b) => sortValue(b) - sortValue(a))) {
-    if (filter === "all" || memoryKind(memory) === filter) chapterGroups.get(dateParts(memory.date)[0])?.push(memory);
-  }
-  timeline.replaceChildren(...YEARS.map((yearNumber) => {
-    const slide = element("section", "chapter-slide");
-    slide.setAttribute("aria-label", `${yearNumber} memories`);
-    slide.append(element("div", "year-chapter motion-surface"));
-    return slide;
-  }));
-  memoryCarousel.reset(Math.max(0, YEARS.indexOf(chapterYear)));
-  slideChoice($("#memory-filters"), [...document.querySelectorAll("[data-filter]")], filter, "filter");
-  if (animateFrom && !motion.matches) {
-    timeline.getAnimations().forEach((animation) => animation.cancel());
-    timeline.animate([
-      { opacity: .5, transform: `translateX(${animateFrom * 20}px)` },
-      { opacity: 1, transform: "none" }
-    ], { duration: 290, easing: "cubic-bezier(.22,1,.36,1)" });
-  }
-}
-
-function openYearIndex() {
-  const counts = new Map();
-  for (const memory of state.memories) {
-    const yearNumber = dateParts(memory.date)[0];
-    counts.set(yearNumber, (counts.get(yearNumber) ?? 0) + 1);
-  }
-  const yearIndex = $("#year-index");
-  yearIndex.replaceChildren(...YEARS.map((yearNumber) => {
-    const button = element("button", "year-tile");
-    button.type = "button";
-    button.dataset.chapterYear = yearNumber;
-    button.setAttribute("aria-current", String(yearNumber === chapterYear));
-    button.append(element("strong", "", yearNumber), element("small", "", countLabel(counts.get(yearNumber) ?? 0)));
-    return button;
-  }));
-  $("#year-dialog").showModal();
-}
 
 function refreshTogetherPhotos() {
   const ordered = [...state.memories].sort((a, b) => {
@@ -452,15 +625,27 @@ function refreshTogetherPhotos() {
   });
   const seen = new Set();
   const slides = [];
+
+  if (state.coverPhoto) {
+    seen.add(state.coverPhoto);
+    const slide = element("figure", "home-frame");
+    const print = element("div", "home-print motion-surface");
+    const image = displayImage(state.coverPhoto, "", "eager", false);
+    image.alt = "Our vault cover photo";
+    print.append(image, element("span", "home-caption", "Sajid & Flaka"));
+    slide.append(print);
+    slides.push(slide);
+  }
+
   for (const memory of ordered) {
-    for (const src of memoryPhotos(memory)) {
-      if (seen.has(imageSource(src))) continue;
-      seen.add(imageSource(src));
+    for (const ref of memoryPhotos(memory)) {
+      if (seen.has(ref)) continue;
+      seen.add(ref);
       const slide = element("figure", "home-frame");
       const print = element("div", "home-print motion-surface");
-      const image = displayImage(src, "", "lazy");
+      const image = displayImage(ref, "", "lazy", false);
       image.alt = memory.title;
-      print.append(image, element("span", "home-caption", memory.sample ? memory.title + " · Sample" : memory.title));
+      print.append(image, element("span", "home-caption", memory.sample ? `${memory.title} · Sample` : memory.title));
       slide.append(print);
       slides.push(slide);
     }
@@ -468,7 +653,7 @@ function refreshTogetherPhotos() {
   if (!slides.length) {
     const slide = element("div", "home-frame");
     const print = element("div", "home-print home-placeholder motion-surface");
-    print.append(withIcon(element("span"), "heart"), element("p", "", "Our photos go here"));
+    print.append(withIcon(element("span"), "heart"), element("p", "", "Your photos live here"));
     slide.append(print);
     slides.push(slide);
   }
@@ -476,57 +661,37 @@ function refreshTogetherPhotos() {
   homeCarousel.reset();
 }
 
-function renderMemory(memory) {
-  const card = element("article", "timeline-entry");
-  card.dataset.memoryId = memory.id;
-  card.dataset.year = dateParts(memory.date)[0];
-  card.setAttribute("aria-label", memory.title);
-  const surface = element("div", "memory-surface motion-surface");
-  const button = element("button", "memory-card");
-  button.type = "button";
-  button.dataset.readMemory = memory.id;
-  const photos = memoryPhotos(memory);
-  const cover = element("span", photos.length ? "memory-art" : "memory-art letter-art");
-  if (photos.length) cover.append(displayImage(photos[0], "memory-photo", "lazy"));
-  else cover.append(withIcon(element("span", "letter-mark"), "letter"));
-  const badge = element("span", "memory-badge");
-  badge.append(withIcon(element("span"), photos.length ? "image" : "letter"));
-  badge.append(document.createTextNode(photos.length ? String(photos.length) : "Letter"));
-  cover.append(badge);
+let clockTimer = 0;
+let clockStart = new Date();
+let calendarDuration = [0, 0, 0];
+let lastClockDay = "";
+let previousParts = [];
+const clockDigits = [...document.querySelectorAll("[data-clock]")];
+const dayMs = 86_400_000;
 
-  const text = element("span", "memory-text");
-  const time = element("time", "memory-date", dateLabel(memory.date));
-  if (memory.date.mode === "day") time.dateTime = memory.date.value;
-  text.append(time, element("strong", "memory-title", memory.title));
-  const place = placeFor(memory);
-  if (place) text.append(element("span", "memory-place", place.name));
-  text.append(element("span", "memory-byline", memory.sample ? memory.author + " · Sample" : memory.author));
-  button.append(cover, text, withIcon(element("span", "memory-open"), "arrow-right"));
-  surface.append(button);
-  if (memory.story) {
-    const story = element("p", "inline-story", memory.story);
-    surface.append(story);
-  }
-  card.append(surface);
-  return card;
+function civilDate(year, month, day) {
+  return new Date(Date.UTC(year, month, day));
 }
 
-function refreshHome() {
-  const [year, month, day] = state.anniversary.split("-").map(Number);
-  clockStart = new Date(year, month - 1, day);
-  lastClockDay = "";
-  refreshCover();
-  const date = $(".anniversary-date");
-  date.dateTime = state.anniversary;
-  date.textContent = dateLabel({ mode: "day", value: state.anniversary });
-  refreshTogetherPhotos();
-  updateClock();
+function plusMonths(date, amount) {
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + amount;
+  const lastDay = civilDate(year, month + 1, 0).getUTCDate();
+  return civilDate(year, month, Math.min(date.getUTCDate(), lastDay));
+}
+
+function togetherDuration(start, today) {
+  if (today < start) return null;
+  let months = (today.getUTCFullYear() - start.getUTCFullYear()) * 12 + today.getUTCMonth() - start.getUTCMonth();
+  if (plusMonths(start, months) > today) months -= 1;
+  const days = Math.round((today - plusMonths(start, months)) / dayMs);
+  return [Math.floor(months / 12), months % 12, days];
 }
 
 function updateClock() {
   const now = new Date();
   const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
-  const today = year + "-" + month + "-" + day;
+  const today = `${year}-${month}-${day}`;
   const elapsed = now >= clockStart;
   if (today !== lastClockDay) {
     lastClockDay = today;
@@ -534,9 +699,9 @@ function updateClock() {
     calendarDuration = togetherDuration(start, civilDate(year, month, day)) ?? [0, 0, 0];
     const summary = calendarDuration.map((value, index) => {
       const unit = ["year", "month", "day"][index];
-      return value + " " + unit + (value === 1 ? "" : "s");
+      return `${value} ${unit}${value === 1 ? "" : "s"}`;
     }).join(", ");
-    $("#timer-summary").textContent = elapsed ? "Together for " + summary : "Our anniversary is still ahead.";
+    $("#timer-summary").textContent = elapsed ? `Together for ${summary}` : "Our anniversary is still ahead.";
     $("#home-title").innerHTML = elapsed ? "Together <em>for</em>" : "Together <em>in</em>";
   }
   let values;
@@ -544,8 +709,14 @@ function updateClock() {
     values = [...calendarDuration, now.getHours(), now.getMinutes(), now.getSeconds()];
   } else {
     const remaining = clockStart - now;
-    values = [0, 0, Math.floor(remaining / dayMs), Math.floor(remaining / 3_600_000) % 24,
-      Math.floor(remaining / 60_000) % 60, Math.floor(remaining / 1000) % 60];
+    values = [
+      0,
+      0,
+      Math.floor(remaining / dayMs),
+      Math.floor(remaining / 3_600_000) % 24,
+      Math.floor(remaining / 60_000) % 60,
+      Math.floor(remaining / 1000) % 60
+    ];
   }
   clockDigits.forEach((digit, index) => {
     if (previousParts[index] !== values[index]) digit.textContent = String(values[index]).padStart(2, "0");
@@ -554,65 +725,429 @@ function updateClock() {
 }
 
 function syncClock() {
-  clearTimeout(clockTimer);
+  clearInterval(clockTimer);
+  clockTimer = 0;
   if ($("#app-shell").hidden || $("#home").hidden || document.hidden) return;
-  function tick() {
-    updateClock();
-    clockTimer = setTimeout(tick, 1000 - Date.now() % 1000);
-  }
-  tick();
+  updateClock();
+  clockTimer = setInterval(updateClock, 1000);
 }
 
-function showCurrentPage(focus = false) {
-  const showMemories = location.hash === "#memories";
-  $("#home").hidden = showMemories;
-  $("#memories").hidden = !showMemories;
-  if (focus) {
-    window.scrollTo(0, 0);
-    $(showMemories ? "#timeline-title" : "#home-title").focus({ preventScroll: true });
+function refreshEntranceBackdrop() {
+  const backdrop = $("#entrance-backdrop");
+  const ref = state.coverPhoto ?? state.memories.find((m) => memoryPhotos(m).length)?.photos[0];
+  const url = resolvePhotoSrc(ref, false);
+  if (url) {
+    backdrop.style.backgroundImage = `url("${url}")`;
+    backdrop.classList.add("has-photo");
+  } else {
+    backdrop.style.backgroundImage = "";
+    backdrop.classList.remove("has-photo");
   }
-  syncClock();
+  $("#entrance-since").textContent = String(anniversaryStartYear());
 }
 
-window.addEventListener("hashchange", () => showCurrentPage(true));
-document.addEventListener("visibilitychange", syncClock);
-const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-let preferredTheme;
-try { preferredTheme = localStorage.getItem("all-our-days-theme"); } catch {}
-function applyTheme() {
-  const theme = preferredTheme ?? (systemTheme.matches ? "dark" : "light");
-  document.documentElement.dataset.theme = theme;
-  const toggle = $("#theme-toggle");
-  const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
-  toggle.setAttribute("aria-label", label);
-  toggle.title = label;
-  withIcon(toggle, theme === "dark" ? "sun" : "moon");
-  $('meta[name="theme-color"]').content = theme === "dark" ? "#20181d" : "#f7f2ee";
+function refreshHome() {
+  const [year, month, day] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
+  clockStart = new Date(year, month - 1, day);
+  lastClockDay = "";
+  const date = $(".anniversary-date");
+  date.dateTime = state.anniversary;
+  date.textContent = dateLabel({ mode: "day", value: state.anniversary });
+  $("#setup-prompt").hidden = Boolean(state.personalised);
+  refreshEntranceBackdrop();
+  refreshTogetherPhotos();
+  updateClock();
+  refreshAnniversaryBanner();
 }
-systemTheme.addEventListener("change", applyTheme);
-$("#theme-toggle").addEventListener("click", () => {
-  preferredTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  try { localStorage.setItem("all-our-days-theme", preferredTheme); } catch {}
-  applyTheme();
+
+/* ------------------------------------------------------------------
+   Ephemeral Anniversary Banner (±3 Days Around Anniversary)
+------------------------------------------------------------------ */
+
+function refreshAnniversaryBanner() {
+  const banner = $("#anniversary-banner");
+  const dismissedKey = `memories-sf-anniv-dismissed-${CURRENT_YEAR}`;
+  if (sessionStorage.getItem(dismissedKey)) {
+    banner.hidden = true;
+    return;
+  }
+  const [startYear, aMonth, aDay] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
+  const now = new Date();
+  const thisYearAnniv = new Date(now.getFullYear(), aMonth - 1, aDay);
+  const diffDays = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - thisYearAnniv) / dayMs);
+  if (Math.abs(diffDays) <= 3 && now.getFullYear() > startYear) {
+    const yearsCount = now.getFullYear() - startYear;
+    $("#anniversary-banner-title").textContent = diffDays === 0
+      ? `Happy ${yearsCount}th Anniversary`
+      : `${yearsCount} years together`;
+    $("#anniversary-banner-text").textContent = `Revisit your ${aDay} ${MONTHS[aMonth - 1]} moments across the years.`;
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Year Chapters Timeline + Scroll Preservation + Year Index Sheet
+------------------------------------------------------------------ */
+
+const chaptersRail = $("#year-chapters");
+let chapterScrollFrame = 0;
+
+function filteredMemories() {
+  return [...state.memories]
+    .sort((a, b) => sortValue(b) - sortValue(a))
+    .filter((memory) => filter === "all" || memoryKind(memory) === filter);
+}
+
+function updateDockControls() {
+  const index = yearList.indexOf(activeYear);
+  $("#active-year-label").textContent = String(activeYear);
+  const prevBtn = document.querySelector('[data-year-step="-1"]');
+  const nextBtn = document.querySelector('[data-year-step="1"]');
+  if (prevBtn) prevBtn.disabled = index <= 0;
+  if (nextBtn) nextBtn.disabled = index < 0 || index >= yearList.length - 1;
+}
+
+function renderMemoryCard(memory) {
+  const button = element("button", "memory-item");
+  button.type = "button";
+  button.dataset.readMemory = memory.id;
+
+  const photos = memoryPhotos(memory);
+  const media = element("span", photos.length ? "memory-item-media" : "memory-item-media letter-art");
+  if (photos.length) {
+    const img = displayImage(photos[0], "", "lazy", true);
+    img.alt = memory.title;
+    media.append(img);
+    if (photos.length > 1) {
+      const badge = element("span", "memory-badge");
+      badge.append(withIcon(element("span"), "image"), document.createTextNode(String(photos.length)));
+      media.append(badge);
+    }
+  } else {
+    media.append(withIcon(element("span", "letter-mark"), "letter"));
+    const badge = element("span", "memory-badge");
+    badge.append(withIcon(element("span"), "letter"), document.createTextNode("Letter"));
+    media.append(badge);
+  }
+  if (memory.milestone) {
+    const pill = withIcon(element("span", "milestone-pill"), "spark");
+    pill.title = "Milestone";
+    media.append(pill);
+  }
+
+  const body = element("span", "memory-item-body");
+  const metaRow = element("span", "memory-item-meta");
+  const dateText = element("time", "", dateLabel(memory.date) + (memory.sample ? " · Sample" : ""));
+  if (memory.date.mode === "day") dateText.dateTime = memory.date.value;
+  metaRow.append(dateText, element("span", "author-monogram", authorMonogram(memory.author)));
+
+  const title = element("strong", "memory-item-title", memory.title);
+  body.append(metaRow, title);
+
+  if (memory.story) {
+    body.append(element("span", "memory-item-excerpt", memory.story));
+  }
+  const place = placeFor(memory);
+  if (place) {
+    body.append(element("span", "memory-item-place", place.name));
+  }
+
+  button.append(media, body);
+  return button;
+}
+
+function renderYearChapter(year, entries) {
+  const section = element("section", "year-chapter");
+  section.dataset.year = String(year);
+  section.setAttribute("aria-label", `${year} memories`);
+
+  const inner = element("div", "chapter-inner");
+  const header = element("div", "chapter-header");
+  header.append(
+    element("h2", "chapter-year", String(year)),
+    element("p", "chapter-meta", entries.length ? countLabel(entries.length) : "No memories yet")
+  );
+  inner.append(header);
+
+  if (!entries.length) {
+    const empty = element("div", "chapter-empty");
+    empty.append(
+      element("span", "chapter-empty-year", String(year)),
+      element("p", "", filter === "all"
+        ? `${year} is still blank. Remember a trip, a quiet dinner, or an ordinary afternoon?`
+        : `No ${filter === "photo" ? "photo memories" : "letters"} saved in ${year} yet.`)
+    );
+    const addBtn = element("button", "primary", `+ Add a ${year} memory`);
+    addBtn.type = "button";
+    addBtn.dataset.addForYear = String(year);
+    empty.append(addBtn);
+    inner.append(empty);
+  } else if (entries.length === 1) {
+    const wrap = element("div", "chapter-hero");
+    wrap.append(renderMemoryCard(entries[0]));
+    inner.append(wrap);
+  } else {
+    // Group memories inside the year by Month / Season label while preserving chronological order
+    const groups = [];
+    for (const memory of entries) {
+      const label = groupLabel(memory.date);
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) last.items.push(memory);
+      else groups.push({ label, items: [memory] });
+    }
+    const useDense = entries.length >= 4;
+    for (const group of groups) {
+      const box = element("div", "chapter-group");
+      box.append(element("h3", "chapter-group-label", group.label));
+      const cards = element("div", useDense && group.items.length >= 3 ? "chapter-cards dense-grid" : "chapter-cards");
+      for (const memory of group.items) cards.append(renderMemoryCard(memory));
+      box.append(cards);
+      inner.append(box);
+    }
+  }
+
+  section.addEventListener("scroll", () => {
+    yearScrollOffsets.set(year, section.scrollTop);
+  }, { passive: true });
+
+  section.append(inner);
+  return section;
+}
+
+function scrollToYear(year, animate = true) {
+  const index = yearList.indexOf(Number(year));
+  if (index < 0) return;
+  activeYear = yearList[index];
+  updateDockControls();
+  const width = chaptersRail.clientWidth;
+  if (!width) return;
+  chaptersRail.scrollTo({
+    left: index * width,
+    behavior: animate && !motion.matches ? "smooth" : "instant"
+  });
+  if (!animate && !motion.matches) {
+    chaptersRail.getAnimations().forEach((a) => a.cancel());
+    chaptersRail.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
+}
+
+function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
+  // Capture current vertical offsets before rebuilding
+  for (const chapter of chaptersRail.children) {
+    const y = Number(chapter.dataset.year);
+    if (y) yearScrollOffsets.set(y, chapter.scrollTop);
+  }
+
+  yearList = allVaultYears();
+  if (!yearList.includes(Number(targetYear))) {
+    targetYear = yearList[0];
+  }
+  activeYear = Number(targetYear);
+
+  const visible = filteredMemories();
+  const byYear = new Map(yearList.map((y) => [y, []]));
+  for (const memory of visible) {
+    const y = dateParts(memory.date)[0];
+    if (byYear.has(y)) byYear.get(y).push(memory);
+  }
+
+  chaptersRail.replaceChildren(...yearList.map((year) => renderYearChapter(year, byYear.get(year))));
+  slideChoice($("#memory-filters"), [...document.querySelectorAll("[data-filter]")], filter, "filter");
+
+  // Restore saved per-year vertical scroll offsets
+  for (const chapter of chaptersRail.children) {
+    const y = Number(chapter.dataset.year);
+    const savedOffset = yearScrollOffsets.get(y);
+    if (savedOffset) chapter.scrollTop = savedOffset;
+  }
+
+  updateDockControls();
+  requestAnimationFrame(() => {
+    scrollToYear(activeYear, false);
+    if (targetMemoryId) {
+      const card = chaptersRail.querySelector(`[data-read-memory="${CSS.escape(targetMemoryId)}"]`);
+      card?.scrollIntoView({ block: "center", behavior: motion.matches ? "instant" : "smooth" });
+    }
+  });
+}
+
+chaptersRail.addEventListener("scroll", () => {
+  if (chapterScrollFrame) return;
+  chapterScrollFrame = requestAnimationFrame(() => {
+    chapterScrollFrame = 0;
+    const width = chaptersRail.clientWidth;
+    if (!width || !yearList.length) return;
+    const index = Math.max(0, Math.min(yearList.length - 1, Math.round(chaptersRail.scrollLeft / width)));
+    if (yearList[index] !== activeYear) {
+      activeYear = yearList[index];
+      updateDockControls();
+    }
+  });
+}, { passive: true });
+
+chaptersRail.addEventListener("keydown", (event) => {
+  const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+  if (!step || event.metaKey || event.altKey || event.ctrlKey) return;
+  event.preventDefault();
+  const next = yearList[yearList.indexOf(activeYear) + step];
+  if (next) scrollToYear(next, true);
 });
+
+new ResizeObserver(() => {
+  if (!$("#memories").hidden && yearList.length) scrollToYear(activeYear, false);
+}).observe(chaptersRail);
+
+function openYearIndex() {
+  const visible = filteredMemories();
+  const byYear = new Map(yearList.map((y) => [y, []]));
+  for (const m of visible) {
+    const y = dateParts(m.date)[0];
+    if (byYear.has(y)) byYear.get(y).push(m);
+  }
+  const totalMemories = visible.length;
+  $("#years-summary").textContent = `${countLabel(totalMemories)} across ${yearList.length} years`;
+  $("#surprise-memory").hidden = totalMemories === 0;
+
+  const grid = $("#year-grid");
+  grid.replaceChildren();
+  for (const year of yearList) {
+    const entries = byYear.get(year) ?? [];
+    const tile = element("button", "year-tile");
+    tile.type = "button";
+    tile.dataset.jumpYear = String(year);
+    if (year === activeYear) tile.setAttribute("aria-current", "true");
+
+    const coverEntry = entries.find((m) => memoryPhotos(m).length);
+    if (coverEntry) {
+      tile.classList.add("has-photo");
+      tile.append(displayImage(memoryPhotos(coverEntry)[0], "year-tile-bg", "lazy", true));
+    }
+    if (entries.some((m) => m.milestone || isAnniversaryMemory(m))) {
+      tile.append(element("span", "year-tile-dot"));
+    }
+    const content = element("span", "year-tile-content");
+    content.append(
+      element("strong", "", String(year)),
+      element("small", "", entries.length ? countLabel(entries.length) : "Empty")
+    );
+    tile.append(content);
+    grid.append(tile);
+  }
+  yearsDialog.showModal();
+  yearsDialog.scrollTop = 0;
+}
+
+/* ------------------------------------------------------------------
+   Quiet Search Sheet
+------------------------------------------------------------------ */
+
+function renderSearchResults() {
+  const query = $("#search-input").value.trim().toLowerCase();
+  const matches = [...state.memories]
+    .sort((a, b) => sortValue(b) - sortValue(a))
+    .filter((memory) => {
+      if (searchChip === "milestone" && !memory.milestone) return false;
+      if (searchChip === "anniversary" && !isAnniversaryMemory(memory)) return false;
+      if (searchChip === "letter" && memoryKind(memory) !== "letter") return false;
+      if (!query) return true;
+      const placeName = placeFor(memory)?.name ?? "";
+      const haystack = [
+        memory.title,
+        memory.story,
+        memory.partnerNote?.text ?? "",
+        memory.author,
+        dateLabel(memory.date),
+        placeName
+      ].join(" ").toLowerCase();
+      return haystack.includes(query);
+    });
+
+  const list = $("#search-results");
+  list.replaceChildren();
+  if (!matches.length) {
+    list.append(element("p", "settings-note", "No matching memories found."));
+    return;
+  }
+  for (const memory of matches) {
+    const row = element("button", "place-row");
+    row.type = "button";
+    row.dataset.searchMemory = memory.id;
+    const photos = memoryPhotos(memory);
+    const thumb = photos.length ? displayImage(photos[0], "", "lazy", true) : withIcon(element("span"), "letter");
+    const copy = element("span");
+    const place = placeFor(memory);
+    const details = [dateLabel(memory.date), place?.name, memory.author].filter(Boolean).join(" · ");
+    copy.append(element("strong", "", memory.title), element("small", "", details));
+    row.append(thumb, copy);
+    list.append(row);
+  }
+}
+
+function openSearch(initialChip = "all") {
+  searchChip = initialChip;
+  $("#search-input").value = "";
+  document.querySelectorAll("[data-search-chip]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.searchChip === searchChip));
+  });
+  renderSearchResults();
+  searchDialog.showModal();
+  setTimeout(() => $("#search-input").focus(), 60);
+}
+
+/* ------------------------------------------------------------------
+   Story Reader + Swipe-Down Dismiss + Tap-to-Zoom + Partner Note
+------------------------------------------------------------------ */
+
+function partnerFor(author) {
+  if (author === "Sajid") return "Flaka";
+  if (author === "Flaka") return "Sajid";
+  return state.author || "Flaka";
+}
+
+function renderPartnerNote(memory) {
+  const display = $("#partner-note-display");
+  const addBtn = $("#add-partner-note");
+  const noteForm = $("#partner-note-form");
+  noteForm.hidden = true;
+
+  if (memory.partnerNote?.text) {
+    $("#partner-note-text").textContent = memory.partnerNote.text;
+    $("#partner-note-author").textContent = `— ${memory.partnerNote.author}`;
+    display.hidden = false;
+    addBtn.textContent = `Edit ${memory.partnerNote.author}’s note`;
+  } else {
+    display.hidden = true;
+    addBtn.textContent = `Add ${partnerFor(memory.author)}’s side of this memory`;
+  }
+  addBtn.hidden = false;
+}
 
 function openMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id);
   if (!memory) return;
   selectedMemory = memory;
   const photos = memoryPhotos(memory);
-  const hasIllustration = photos.some((src) => src.startsWith("assets/"));
-  const note = memory.sample ? " · Sample memory" : hasIllustration ? " · Illustrative photo" : "";
   const place = placeFor(memory);
-  $("#memory-date").textContent = dateLabel(memory.date) + (place ? " · " + place.name : "") + note;
+  const parts = [dateLabel(memory.date)];
+  if (place) parts.push(place.name);
+  if (memory.milestone) parts.push("Milestone");
+  if (memory.sample) parts.push("Sample");
+  $("#memory-date").textContent = parts.join(" · ");
   $("#memory-title").textContent = memory.title;
   $("#memory-story").textContent = memory.story;
   $("#memory-story").hidden = !memory.story;
-  $("#memory-author").textContent = "Added by " + memory.author;
+  $("#memory-author").textContent = `— ${memory.author}`;
+
   const media = $("#reader-media");
   media.replaceChildren();
   reader.classList.toggle("letter-reader", !photos.length);
   if (photos.length) renderGallery(media, memory, photos);
+  renderPartnerNote(memory);
+
+  readerInner.style.transform = "";
+  readerInner.style.opacity = "";
   reader.showModal();
   reader.scrollTop = 0;
 }
@@ -622,10 +1157,11 @@ function renderGallery(media, memory, photos) {
   track.tabIndex = 0;
   track.setAttribute("role", "region");
   track.setAttribute("aria-label", "Memory photos");
-  photos.forEach((src, index) => {
+  photos.forEach((ref, index) => {
     const frame = element("div", "gallery-frame");
-    const image = displayImage(src);
-    image.alt = "Photo " + (index + 1) + " for " + memory.title;
+    const image = displayImage(ref, "", "eager", false);
+    image.alt = `Photo ${index + 1} for ${memory.title}`;
+    image.addEventListener("click", () => image.classList.toggle("zoomed"));
     frame.append(image);
     track.append(frame);
   });
@@ -641,20 +1177,21 @@ function renderGallery(media, memory, photos) {
   const position = element("span", "gallery-position");
   position.setAttribute("aria-live", "polite");
   const strip = element("div", "gallery-strip");
-  const thumbnails = photos.map((src, index) => {
+  const thumbnails = photos.map((ref, index) => {
     const thumbnail = element("button", "gallery-thumb");
     thumbnail.type = "button";
-    thumbnail.setAttribute("aria-label", "Show photo " + (index + 1));
-    thumbnail.append(displayImage(src, "", "lazy"));
+    thumbnail.setAttribute("aria-label", `Show photo ${index + 1}`);
+    thumbnail.append(displayImage(ref, "", "lazy", true));
     thumbnail.addEventListener("click", () => goTo(index));
     strip.append(thumbnail);
     return thumbnail;
   });
+
   let activePhoto = -1;
   function select(index) {
     if (index === activePhoto || !thumbnails[index]) return;
     activePhoto = index;
-    position.textContent = (index + 1) + " / " + photos.length;
+    position.textContent = `${index + 1} / ${photos.length}`;
     previous.disabled = index === 0;
     next.disabled = index === photos.length - 1;
     thumbnails.forEach((thumbnail, number) => thumbnail.setAttribute("aria-current", String(index === number)));
@@ -676,20 +1213,78 @@ function renderGallery(media, memory, photos) {
   });
   previous.addEventListener("click", () => goTo(activePhoto - 1));
   next.addEventListener("click", () => goTo(activePhoto + 1));
+
   let viewportWidth = 0;
   const resize = new ResizeObserver(() => {
     const width = track.clientWidth;
-    if (width && width !== viewportWidth) goTo(activePhoto, false);
+    if (width && width !== viewportWidth) goTo(Math.max(0, activePhoto), false);
     viewportWidth = width;
   });
   resize.observe(track);
   reader.addEventListener("close", () => resize.disconnect(), { once: true });
+
   controls.append(previous, position, next);
   controls.hidden = photos.length === 1;
   strip.hidden = photos.length === 1;
   media.append(controls, strip);
   select(0);
 }
+
+// Swipe-down gesture to dismiss Story Reader
+(() => {
+  let startX = 0;
+  let startY = 0;
+  let pulling = false;
+  let lockedHorizontal = false;
+  let currentDy = 0;
+
+  readerInner.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || reader.scrollTop > 2) return;
+    if (event.target.closest("textarea, input")) return;
+    startX = event.touches[0].clientX;
+    startY = event.touches[0].clientY;
+    pulling = false;
+    lockedHorizontal = false;
+    currentDy = 0;
+  }, { passive: true });
+
+  readerInner.addEventListener("touchmove", (event) => {
+    if (lockedHorizontal || event.touches.length !== 1 || reader.scrollTop > 2) return;
+    const dx = event.touches[0].clientX - startX;
+    const dy = event.touches[0].clientY - startY;
+    if (!pulling) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+        lockedHorizontal = true;
+        return;
+      }
+      if (dy > 12 && dy > Math.abs(dx) * 1.25) {
+        pulling = true;
+        readerInner.classList.add("dragging");
+      } else {
+        return;
+      }
+    }
+    currentDy = Math.max(0, dy);
+    readerInner.style.transform = `translateY(${currentDy * 0.72}px)`;
+    readerInner.style.opacity = String(Math.max(0.45, 1 - currentDy / 420));
+  }, { passive: true });
+
+  readerInner.addEventListener("touchend", () => {
+    if (!pulling) return;
+    readerInner.classList.remove("dragging");
+    if (currentDy > 95) {
+      reader.close();
+    }
+    readerInner.style.transform = "";
+    readerInner.style.opacity = "";
+    pulling = false;
+    currentDy = 0;
+  });
+})();
+
+/* ------------------------------------------------------------------
+   Streamlined Single-Screen Memory Composer + EXIF + Draft Recovery
+------------------------------------------------------------------ */
 
 function nowDate() {
   const today = new Date();
@@ -701,27 +1296,53 @@ function selectable(label, value, entries) {
   const select = element("select");
   select.setAttribute("aria-label", label);
   for (const [key, name] of entries) select.append(new Option(name, key));
-  select.value = value;
+  select.value = String(value);
   return select;
+}
+
+function renderSeasonPills(selectedSeason) {
+  const container = $("#season-pills");
+  container.replaceChildren();
+  for (const season of SEASON_NAMES) {
+    const btn = element("button", "chip", season);
+    btn.type = "button";
+    btn.dataset.pickSeason = season;
+    btn.setAttribute("aria-pressed", String(season === selectedSeason));
+    container.append(btn);
+  }
 }
 
 function renderDateFields(date) {
   const fields = $("#date-fields");
+  const seasonPills = $("#season-pills");
   fields.replaceChildren();
+  seasonPills.hidden = date.mode !== "season";
+
+  const years = allVaultYears();
   if (date.mode === "day") {
     const input = element("input");
     input.type = "date";
     input.setAttribute("aria-label", "Exact date");
     input.required = true;
-    input.min = `${START_YEAR}-01-01`;
+    input.min = `${years[years.length - 1]}-01-01`;
     input.max = `${CURRENT_YEAR}-12-31`;
     input.value = date.value || "";
     fields.append(input);
     return;
   }
-  fields.append(selectable("Year", date.year, YEARS.map((y) => [y, y])));
-  if (date.mode === "month") fields.append(selectable("Month", date.month || 1, MONTHS.map((month, index) => [index + 1, month])));
-  if (date.mode === "season") fields.append(selectable("Season", date.season || "Summer", Object.keys(SEASONS).map((season) => [season, season])));
+
+  fields.append(selectable("Year", date.year || activeYear, years.map((y) => [y, y])));
+  if (date.mode === "month") {
+    fields.append(selectable("Month", date.month || 1, MONTHS.map((m, i) => [i + 1, m])));
+  }
+  if (date.mode === "season") {
+    const currentSeason = date.season || "Summer";
+    const hiddenSeason = element("input");
+    hiddenSeason.type = "hidden";
+    hiddenSeason.value = currentSeason;
+    fields.append(hiddenSeason);
+    renderSeasonPills(currentSeason);
+  }
 }
 
 function editorDate(mode) {
@@ -729,41 +1350,41 @@ function editorDate(mode) {
   if (mode === "day") return { mode, value: first.value };
   const date = { mode, year: Number(first.value) };
   if (mode === "month") date.month = Number(second.value);
-  if (mode === "season") date.season = second.value;
+  if (mode === "season") date.season = second.value || "Summer";
   return date;
 }
 
-function openEditor(memory) {
-  editingId = memory?.id ?? null;
-  draftPhotos = memory ? [...memoryPhotos(memory)] : [];
-  form.reset();
-  $("#editor-heading").textContent = editingId ? "Edit memory" : "Add a memory";
-  $("#photo-date-suggestion").hidden = true;
-  suggestedPhotoDate = "";
-  $("#memory-input-title").value = memory?.title ?? "";
-  $("#memory-input-story").value = memory?.story ?? "";
-  loadPlaceFields(memory);
-  $("#memory-extras").open = false;
-  const authorField = $("#memory-input-author");
-  authorField.querySelector('option[value="Sajid & Flaka"]')?.remove();
-  if (memory?.author === "Sajid & Flaka") authorField.append(new Option(memory.author, memory.author));
-  authorField.value = memory?.author ?? state.author;
-  $("#delete-memory").hidden = !editingId;
-  $("#editor-error").textContent = "";
-  const date = memory?.date ?? (chapterYear === CURRENT_YEAR ? { mode: "day", value: nowDate() } : { mode: "year", year: chapterYear });
-  dateDrafts = new Map();
-  activePrecision = date.mode;
-  form.elements.precision.value = date.mode;
-  renderDateFields(date);
+function saveEditorDraft() {
+  if (editingId) return;
+  try {
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({
+      title: $("#memory-input-title").value,
+      story: $("#memory-input-story").value,
+      letterDraft,
+      precision: form.elements.precision.value
+    }));
+  } catch {}
+}
+
+function clearEditorDraft() {
+  try { sessionStorage.removeItem(DRAFT_STORAGE_KEY); } catch {}
+}
+
+function renderEditorFormat() {
+  slideChoice($("#format-switch"), [...document.querySelectorAll("[data-format]")], letterDraft ? "letter" : "photo", "format");
+  $("#letter-intro").hidden = !letterDraft;
+  $("#photo-section").hidden = letterDraft;
+  $("#story-label").textContent = letterDraft ? "Your letter" : "Story";
+  $("#story-optional").hidden = letterDraft;
+  $("#memory-input-story").required = letterDraft;
+  $("#memory-input-story").placeholder = letterDraft ? "Dear…" : "What made it worth keeping?";
   renderDraftPhotos();
-  editor.showModal();
-  editor.scrollTop = 0;
 }
 
 function renderDraftPhotos() {
   const container = $("#photo-list");
   container.replaceChildren();
-  draftPhotos.forEach((src, index) => {
+  draftPhotos.forEach((ref, index) => {
     const thumb = element("div", "photo-thumb");
     const remove = withIcon(element("button"), "close");
     remove.type = "button";
@@ -773,100 +1394,68 @@ function renderDraftPhotos() {
       draftPhotos.splice(index, 1);
       renderDraftPhotos();
     });
-    thumb.append(displayImage(src), remove);
+    thumb.append(displayImage(ref, "", "eager", true), remove);
     container.append(thumb);
   });
   $("#photos").parentElement.hidden = draftPhotos.length >= MAX_PHOTOS;
 }
 
-async function processPhoto(file) {
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  try {
-    img.src = url;
-    await img.decode();
-    const scale = Math.min(1, 1500 / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#faf7f0";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", .85);
-  } finally {
-    URL.revokeObjectURL(url);
+function openEditor(memory = null, prefillYear = null) {
+  editingId = memory?.id ?? null;
+  letterDraft = memory ? memoryKind(memory) === "letter" : false;
+  draftPhotos = memory ? [...memoryPhotos(memory)] : [];
+  detectedExifDate = null;
+  $("#exif-suggestion").hidden = true;
+  form.reset();
+
+  $("#editor-heading").textContent = editingId ? "Edit memory" : "Add a memory";
+  $("#memory-input-title").value = memory?.title ?? "";
+  $("#memory-input-story").value = memory?.story ?? "";
+  $("#memory-milestone").checked = Boolean(memory?.milestone);
+  loadPlaceFields(memory);
+  $("#memory-extras").open = Boolean(memory?.milestone || placeFor(memory ?? {}));
+
+  const authorField = $("#memory-input-author");
+  authorField.querySelector('option[value="Sajid & Flaka"]')?.remove();
+  if (memory?.author === "Sajid & Flaka") authorField.append(new Option(memory.author, memory.author));
+  authorField.value = memory?.author ?? state.author;
+  $("#delete-memory").hidden = !editingId;
+  $("#editor-error").textContent = "";
+
+  // Smart date pre-fill: if browsing a past year (e.g., 2016), default straight to that year!
+  let initialDate;
+  if (memory?.date) {
+    initialDate = memory.date;
+  } else if (prefillYear && Number(prefillYear) !== CURRENT_YEAR) {
+    initialDate = { mode: "season", year: Number(prefillYear), season: "Summer" };
+  } else {
+    initialDate = { mode: "day", value: nowDate() };
   }
-}
 
-let coverDraft;
-let coverTask;
-
-function showCover(image, source) {
-  image.hidden = !source;
-  if (source) image.src = source;
-  else image.removeAttribute("src");
-}
-
-function refreshCover() {
-  showCover($("#entrance-cover"), state.coverPhoto);
-  $("#journal-setup").hidden = Boolean(state.setupComplete || state.coverPhoto);
-}
-
-function showCoverDraft() {
-  showCover($("#cover-preview"), coverDraft);
-  $("#clear-cover").hidden = !coverDraft;
-}
-
-$("#cover-input").addEventListener("change", async (event) => {
-  const [file] = event.target.files;
-  if (!file || coverTask) return;
-  coverTask = processPhoto(file);
-  setBusy(true);
-  try {
-    coverDraft = await coverTask;
-    showCoverDraft();
-    $("#settings-error").textContent = "";
-  } catch {
-    $("#settings-error").textContent = "This photo could not be opened. Try a JPG or PNG.";
-  } finally {
-    coverTask = null;
-    setBusy(false);
+  // Restore any unsaved new-memory text draft
+  if (!editingId) {
+    try {
+      const savedDraft = JSON.parse(sessionStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+      if (savedDraft && (savedDraft.title || savedDraft.story)) {
+        $("#memory-input-title").value = savedDraft.title || "";
+        $("#memory-input-story").value = savedDraft.story || "";
+        letterDraft = Boolean(savedDraft.letterDraft);
+      }
+    } catch {}
   }
-});
 
-$("#clear-cover").addEventListener("click", () => {
-  if (coverTask) return;
-  coverDraft = null;
-  $("#cover-input").value = "";
-  showCoverDraft();
-});
-
-function openSettings() {
-  $("#cover-input").value = "";
-  coverDraft = state.coverPhoto ?? null;
-  showCoverDraft();
-  $("#settings-date").min = `${START_YEAR}-01-01`;
-  $("#settings-date").max = `${CURRENT_YEAR}-12-31`;
-  $("#settings-date").value = state.anniversary;
-  $("#settings-author").value = state.author;
-  $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
-  $("#settings-error").textContent = "";
-  settings.showModal();
+  dateDrafts = new Map();
+  activePrecision = initialDate.mode;
+  form.elements.precision.value = initialDate.mode;
+  renderDateFields(initialDate);
+  renderEditorFormat();
+  editor.showModal();
+  editor.scrollTop = 0;
 }
 
-function notify(message) {
-  const toast = $("#toast");
-  toast.textContent = message;
-  toast.classList.add("visible");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("visible"), 3000);
-}
-
-function setBusy(value) {
-  busy = value;
-  document.querySelectorAll(".form-footer button, #clear-samples").forEach((button) => { button.disabled = value; });
-}
+/* ------------------------------------------------------------------
+   Offline Places World Map
+------------------------------------------------------------------ */
 
 const knownPlaces = {
   "Preston, UK": [53.76, -2.70],
@@ -882,6 +1471,7 @@ const knownPlaces = {
   "Paris, France": [48.86, 2.35],
   "Lisbon, Portugal": [38.72, -9.14],
   "Barcelona, Spain": [41.39, 2.17],
+  "San Francisco, USA": [37.77, -122.42],
   "New York, USA": [40.71, -74.01],
   "Tirana, Albania": [41.33, 19.82],
   "Amsterdam, Netherlands": [52.37, 4.89],
@@ -904,6 +1494,7 @@ function placeCoordinates(name) {
 }
 
 function placeFor(memory) {
+  if (!memory) return null;
   if (memory.place) return memory.place;
   const name = memory.sample ? samplePlaces[memory.id] : null;
   if (!name) return null;
@@ -937,34 +1528,14 @@ function readPlaceFields() {
   return coordinates ? { name, lat: coordinates[0], lng: coordinates[1] } : { name };
 }
 
-function civilDate(year, month, day) {
-  return new Date(Date.UTC(year, month, day));
-}
-
-function plusMonths(date, amount) {
-  const year = date.getUTCFullYear();
-  const month = date.getUTCMonth() + amount;
-  const lastDay = civilDate(year, month + 1, 0).getUTCDate();
-  return civilDate(year, month, Math.min(date.getUTCDate(), lastDay));
-}
-
-function togetherDuration(start, today) {
-  if (today < start) return null;
-  let months = (today.getUTCFullYear() - start.getUTCFullYear()) * 12
-    + today.getUTCMonth() - start.getUTCMonth();
-  if (plusMonths(start, months) > today) months -= 1;
-  const days = Math.round((today - plusMonths(start, months)) / 86400000);
-  return [Math.floor(months / 12), months % 12, days];
-}
-
 function mapPoint(place) {
   return [(place.lng + 180) * 2, (90 - place.lat) * 2];
 }
 
 function fittedBounds(points) {
   if (!points.length) return worldBounds;
-  const xs = points.map((point) => point[0]);
-  const ys = points.map((point) => point[1]);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
   const left = Math.min(...xs);
   const right = Math.max(...xs);
   const top = Math.min(...ys);
@@ -990,10 +1561,7 @@ function renderMap() {
   const points = groups.map(([{ place }]) => mapPoint(place));
   const [left, top, width, height] = mapWorld ? worldBounds : fittedBounds(points);
   $("#places-map").setAttribute("viewBox", [left, top, width, height].join(" "));
-  const route = $("#map-route");
-  route.setAttribute("d", points.slice().reverse().map(([x, y], index) => {
-    return (index ? "L " : "M ") + x + " " + y;
-  }).join(" "));
+  $("#map-route").setAttribute("d", points.slice().reverse().map(([x, y], i) => `${i ? "L " : "M "}${x} ${y}`).join(" "));
   const pins = $("#map-pins");
   pins.replaceChildren();
   groups.forEach((items, index) => {
@@ -1020,10 +1588,12 @@ function openMap() {
   mapWorld = false;
   selectedPlaceId = "";
   $("#selected-place").hidden = true;
-  $("#land-shape").setAttribute("d", WORLD_LAND);
+  if (typeof WORLD_LAND !== "undefined") $("#land-shape").setAttribute("d", WORLD_LAND);
   renderMap();
   const count = new Set(mapPlaces.map(({ place }) => place.name.toLowerCase())).size;
-  $("#map-summary").textContent = count ? `${count} ${count === 1 ? "place" : "places"} in our story` : "No places yet. Add a place when you edit a memory.";
+  $("#map-summary").textContent = count
+    ? `${count} ${count === 1 ? "place" : "places"} in our story`
+    : "No places yet. Add a place when editing a memory.";
   const list = $("#place-list");
   list.replaceChildren();
   for (const { memory, place } of mapPlaces) {
@@ -1031,15 +1601,15 @@ function openMap() {
     button.type = "button";
     button.dataset.placeMemory = memory.id;
     const images = memoryPhotos(memory);
-    const thumbnail = images.length ? displayImage(images[0]) : withIcon(element("span"), "letter");
+    const thumbnail = images.length ? displayImage(images[0], "", "lazy", true) : withIcon(element("span"), "letter");
     const copy = element("span");
     const details = `${place.name}${pinned(place) ? "" : " · No pin"}${memory.sample ? " · Sample" : ""}`;
     copy.append(element("strong", "", memory.title), element("small", "", details));
     button.append(thumbnail, copy);
     list.append(button);
   }
-  $("#map-dialog").showModal();
-  $("#map-dialog").scrollTop = 0;
+  mapDialog.showModal();
+  mapDialog.scrollTop = 0;
 }
 
 function selectMapPlace(id) {
@@ -1061,175 +1631,395 @@ function selectMapPlace(id) {
   });
 }
 
-$("#map-zoom").addEventListener("click", () => {
-  mapWorld = !mapWorld;
-  renderMap();
-});
-$("#known-places").append(...Object.keys(knownPlaces).map((name) => new Option(name)));
-$("#memory-place").addEventListener("input", () => {
-  $("#memory-latitude").value = "";
-  $("#memory-longitude").value = "";
-});
+/* ------------------------------------------------------------------
+   Settings, Cover Photo, .ics Calendar Export & JSON Vault Backup
+------------------------------------------------------------------ */
 
+function renderCoverPreview(ref) {
+  const box = $("#cover-preview");
+  box.replaceChildren();
+  if (ref) {
+    box.append(displayImage(ref, "", "eager", true));
+  } else {
+    box.append(withIcon(element("span"), "image"));
+  }
+  $("#remove-cover-photo").hidden = !ref;
+}
+
+function openSettings() {
+  pendingCoverPhoto = undefined;
+  $("#settings-date").min = "1980-01-01";
+  $("#settings-date").max = `${CURRENT_YEAR}-12-31`;
+  $("#settings-date").value = state.anniversary;
+  $("#settings-author").value = state.author;
+  $("#settings-lock-enabled").checked = state.lockEnabled !== false;
+  $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
+  $("#settings-error").textContent = "";
+  renderCoverPreview(state.coverPhoto);
+  settings.showModal();
+}
+
+function downloadFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportAnniversaryIcs() {
+  const [, month, day] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
+  const now = new Date();
+  let nextYear = now.getFullYear();
+  if (new Date(nextYear, month - 1, day) < new Date(now.getFullYear(), now.getMonth(), now.getDate())) {
+    nextYear += 1;
+  }
+  const dt = `${nextYear}${String(month).padStart(2, "0")}${String(day).padStart(2, "0")}`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Memories SF//Anniversary//EN",
+    "BEGIN:VEVENT",
+    `UID:memories-sf-anniversary-${dt}@local`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${dt}`,
+    "RRULE:FREQ=YEARLY",
+    "SUMMARY:Sajid & Flaka Anniversary — Memories SF",
+    "DESCRIPTION:Open Memories SF to revisit your memories together.",
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Happy Anniversary! Open Memories SF.",
+    "TRIGGER:-PT0M",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+  downloadFile("memories-sf-anniversary.ics", ics, "text/calendar;charset=utf-8");
+  notify("Calendar reminder downloaded");
+}
+
+async function exportVaultBackup() {
+  try {
+    const photosOut = {};
+    if (database) {
+      const entries = await idbGetAllEntries("photos");
+      for (const [id, record] of entries) {
+        if (record?.blob) photosOut[`idb:${id}`] = await blobToDataUrl(record.blob);
+      }
+    }
+    const payload = {
+      app: "Memories SF",
+      exportedAt: new Date().toISOString(),
+      anniversary: state.anniversary,
+      author: state.author,
+      coverPhoto: state.coverPhoto,
+      memories: state.memories,
+      embeddedPhotos: photosOut
+    };
+    downloadFile(`memories-sf-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
+    notify("Vault backup downloaded");
+  } catch {
+    notify("Could not export backup");
+  }
+}
+
+/* ------------------------------------------------------------------
+   Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
+------------------------------------------------------------------ */
+
+function showCurrentPage(focus = false) {
+  const showMemories = location.hash === "#memories";
+  $("#home").hidden = showMemories;
+  $("#memories").hidden = !showMemories;
+  if (showMemories) {
+    requestAnimationFrame(() => scrollToYear(activeYear, false));
+  }
+  if (focus) {
+    window.scrollTo(0, 0);
+    $(showMemories ? "#timeline-title" : "#home-title").focus({ preventScroll: true });
+  }
+  syncClock();
+}
+
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+let preferredTheme;
+try { preferredTheme = localStorage.getItem("all-our-days-theme"); } catch {}
+
+function applyTheme() {
+  const theme = preferredTheme ?? (systemTheme.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = theme;
+  const toggle = $("#theme-toggle");
+  const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+  withIcon(toggle, theme === "dark" ? "sun" : "moon");
+  $('meta[name="theme-color"]').content = theme === "dark" ? "#20181d" : "#f7f2ee";
+}
+
+const entrance = $("#entrance");
+const entranceForm = $("#entrance-form");
+const entranceCode = $("#entrance-code");
+const entranceDate = $("#entrance-date");
+let unlockMode = "passcode";
+
+function setUnlockMode(mode) {
+  unlockMode = mode;
+  const useDate = mode === "date";
+  entranceCode.disabled = entranceCode.parentElement.hidden = useDate;
+  entranceDate.disabled = entranceDate.parentElement.hidden = !useDate;
+  entranceDate.required = useDate;
+  $("#entrance-error").textContent = "";
+  slideChoice($(".entrance-modes"), [...entrance.querySelectorAll("[data-unlock-mode]")], mode, "unlockMode");
+}
+
+function isWithinUnlockGrace() {
+  if (state.lockEnabled === false) return true;
+  try {
+    const unlockedAt = Number(sessionStorage.getItem(UNLOCK_STORAGE_KEY) || "0");
+    return unlockedAt > 0 && (Date.now() - unlockedAt) < UNLOCK_GRACE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function revealVault(animate = true) {
+  try { sessionStorage.setItem(UNLOCK_STORAGE_KEY, String(Date.now())); } catch {}
+  entranceForm.reset();
+  $("#entrance-error").textContent = "";
+  entrance.hidden = true;
+  const shell = $("#app-shell");
+  shell.hidden = shell.inert = false;
+  if (animate && !motion.matches) {
+    shell.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], {
+      duration: 340,
+      easing: "cubic-bezier(.22,1,.36,1)"
+    });
+  }
+  showCurrentPage(animate);
+}
+
+function lockJournal() {
+  try { sessionStorage.removeItem(UNLOCK_STORAGE_KEY); } catch {}
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  const shell = $("#app-shell");
+  shell.inert = shell.hidden = true;
+  entranceForm.reset();
+  setUnlockMode("passcode");
+  refreshEntranceBackdrop();
+  entrance.hidden = false;
+  entranceCode.focus({ preventScroll: true });
+  syncClock();
+}
+
+function checkUnlock() {
+  const saved = state.anniversary || DEFAULT_ANNIVERSARY;
+  const [year, month, day] = saved.split("-");
+  const expectedCode = `${day}${month}${year}`;
+  return unlockMode === "date"
+    ? entranceDate.value === saved
+    : entranceCode.value.trim() === expectedCode;
+}
+
+/* ------------------------------------------------------------------
+   Event Listeners
+------------------------------------------------------------------ */
 
 document.querySelectorAll("[data-icon]").forEach((node) => withIcon(node, node.dataset.icon));
+$("#known-places").append(...Object.keys(knownPlaces).map((name) => new Option(name)));
 applyTheme();
+systemTheme.addEventListener("change", applyTheme);
+window.addEventListener("hashchange", () => showCurrentPage(true));
+document.addEventListener("visibilitychange", () => {
+  syncClock();
+  if (!document.hidden && !$("#app-shell").hidden && state.lockEnabled !== false && !isWithinUnlockGrace()) {
+    lockJournal();
+  }
+});
+
+$("#theme-toggle").addEventListener("click", () => {
+  preferredTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("all-our-days-theme", preferredTheme); } catch {}
+  applyTheme();
+});
+
+entranceCode.addEventListener("input", () => {
+  $("#entrance-error").textContent = "";
+  if (entranceCode.value.length === 8 && checkUnlock()) revealVault(true);
+});
+
+entranceForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!checkUnlock()) {
+    $("#entrance-error").textContent = "That date didn’t unlock the vault. Try again.";
+    (unlockMode === "date" ? entranceDate : entranceCode).focus();
+    return;
+  }
+  revealVault(true);
+});
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+
   if (button.hasAttribute("data-close")) {
     if (!busy && !photoTask) button.closest("dialog").close();
   } else if (button.dataset.open === "map") {
     openMap();
-  } else if (button.dataset.open === "years") {
-    openYearIndex();
-  } else if (button.dataset.chapterYear) {
-    $("#year-dialog").close();
-    memoryCarousel.move(YEARS.indexOf(Number(button.dataset.chapterYear)), false);
-    timeline.scrollIntoView({ block: "nearest" });
   } else if (button.dataset.open === "settings") {
     openSettings();
+  } else if (button.dataset.open === "years") {
+    openYearIndex();
+  } else if (button.dataset.open === "search") {
+    openSearch("all");
   } else if (button.dataset.filter) {
-    const choices = ["all", "photo", "letter"];
-    const direction = choices.indexOf(button.dataset.filter) - choices.indexOf(filter);
-    if (direction) {
+    if (button.dataset.filter !== filter) {
       filter = button.dataset.filter;
-      renderTimeline(null, Math.sign(direction));
+      renderTimeline(activeYear);
     }
   } else if (button.dataset.homeStep) {
     homeCarousel.step(Number(button.dataset.homeStep));
-  } else if (button.dataset.memoryStep) {
-    memoryCarousel.step(Number(button.dataset.memoryStep));
+  } else if (button.dataset.yearStep) {
+    const next = yearList[yearList.indexOf(activeYear) + Number(button.dataset.yearStep)];
+    if (next) scrollToYear(next, true);
+  } else if (button.dataset.jumpYear) {
+    yearsDialog.close();
+    scrollToYear(Number(button.dataset.jumpYear), false);
   } else if (button.dataset.unlockMode) {
     setUnlockMode(button.dataset.unlockMode);
   } else if (button.dataset.action === "lock") {
-    if (!coverTask) lockJournal();
+    lockJournal();
   } else if (button.dataset.readMemory) {
     openMemory(button.dataset.readMemory);
   } else if (button.dataset.action === "add") {
-    openEditor();
+    openEditor(null, activeYear);
+  } else if (button.dataset.addForYear) {
+    openEditor(null, Number(button.dataset.addForYear));
+  } else if (button.dataset.format) {
+    letterDraft = button.dataset.format === "letter";
+    renderEditorFormat();
+    saveEditorDraft();
+  } else if (button.dataset.pickSeason) {
+    const [, hiddenSeason] = $("#date-fields").children;
+    if (hiddenSeason) hiddenSeason.value = button.dataset.pickSeason;
+    renderSeasonPills(button.dataset.pickSeason);
+  } else if (button.dataset.searchChip) {
+    searchChip = button.dataset.searchChip;
+    document.querySelectorAll("[data-search-chip]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.searchChip === searchChip));
+    });
+    renderSearchResults();
+  } else if (button.dataset.searchMemory) {
+    searchDialog.close();
+    const target = state.memories.find((m) => m.id === button.dataset.searchMemory);
+    if (target) {
+      if (location.hash !== "#memories") location.hash = "#memories";
+      scrollToYear(dateParts(target.date)[0], false);
+      openMemory(target.id);
+    }
   } else if (button.dataset.placePin) {
     selectMapPlace(button.dataset.placePin);
   } else if (button.dataset.placeMemory) {
-    $("#map-dialog").close();
+    mapDialog.close();
     openMemory(button.dataset.placeMemory);
   }
 });
 
+$("#surprise-memory").addEventListener("click", () => {
+  const pool = filteredMemories();
+  if (!pool.length) return;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  yearsDialog.close();
+  scrollToYear(dateParts(pick.date)[0], false);
+  openMemory(pick.id);
+});
+
+$("#open-anniversary-reel").addEventListener("click", () => openSearch("anniversary"));
+$("#dismiss-anniversary-banner").addEventListener("click", () => {
+  sessionStorage.setItem(`memories-sf-anniv-dismissed-${CURRENT_YEAR}`, "1");
+  $("#anniversary-banner").hidden = true;
+});
+
+$("#search-input").addEventListener("input", renderSearchResults);
+$("#map-zoom").addEventListener("click", () => {
+  mapWorld = !mapWorld;
+  renderMap();
+});
+$("#memory-place").addEventListener("input", () => {
+  $("#memory-latitude").value = "";
+  $("#memory-longitude").value = "";
+});
 $("#edit-memory").addEventListener("click", () => openEditor(selectedMemory));
+
+$("#add-partner-note").addEventListener("click", () => {
+  if (!selectedMemory) return;
+  const noteAuthor = selectedMemory.partnerNote?.author ?? partnerFor(selectedMemory.author);
+  $("#partner-note-label").textContent = `${noteAuthor}’s note`;
+  $("#partner-note-input").value = selectedMemory.partnerNote?.text ?? "";
+  $("#add-partner-note").hidden = true;
+  $("#partner-note-form").hidden = false;
+  $("#partner-note-input").focus();
+});
+
+$("#cancel-partner-note").addEventListener("click", () => {
+  if (selectedMemory) renderPartnerNote(selectedMemory);
+});
+
+$("#partner-note-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!selectedMemory || busy) return;
+  const text = $("#partner-note-input").value.trim();
+  const noteAuthor = selectedMemory.partnerNote?.author ?? partnerFor(selectedMemory.author);
+  const partnerNote = text ? { author: noteAuthor, text } : null;
+  setBusy(true);
+  try {
+    await persist((latest) => ({
+      ...latest,
+      memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote } : entry))
+    }));
+    selectedMemory = state.memories.find((m) => m.id === selectedMemory.id);
+    renderPartnerNote(selectedMemory);
+    notify(text ? "Note added" : "Note removed");
+  } catch {
+    notify("Could not save note");
+  } finally {
+    setBusy(false);
+  }
+});
+
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("cancel", (event) => {
     if (busy || photoTask) event.preventDefault();
   });
 });
 
+form.addEventListener("input", saveEditorDraft);
+
 form.addEventListener("change", (event) => {
   if (event.target.name !== "precision") return;
   const previous = editorDate(activePrecision);
   dateDrafts.set(activePrecision, previous);
   const [previousYear, previousMonth] = dateParts(previous);
-  const guessedYear = previousYear || CURRENT_YEAR;
+  const guessedYear = previousYear || activeYear || CURRENT_YEAR;
   const mode = event.target.value;
   const remembered = dateDrafts.get(mode);
   const date = remembered && dateParts(remembered)[0] === guessedYear
     ? remembered
-    : { mode, year: guessedYear, month: previousMonth };
+    : { mode, year: guessedYear, month: previousMonth || 1, season: "Summer" };
   renderDateFields(date);
   activePrecision = mode;
 });
 
-let suggestedPhotoDate = "";
-
-function tiffDate(view, base) {
-  const littleEndian = view.getUint16(base) === 0x4949;
-  const word = (offset) => view.getUint16(base + offset, littleEndian);
-  const long = (offset) => view.getUint32(base + offset, littleEndian);
-  if (word(2) !== 42) return null;
-  function tags(offset) {
-    const count = word(offset);
-    if (count > 256 || base + offset + 2 + count * 12 > view.byteLength) return [];
-    return Array.from({ length: count }, (_, index) => offset + 2 + index * 12);
-  }
-  const root = tags(long(4));
-  const exif = root.find((offset) => word(offset) === 0x8769);
-  const nested = exif === undefined ? [] : tags(long(exif + 8));
-  for (const tag of [0x9003, 0x9004, 0x0132]) {
-    const entry = [...nested, ...root].find((offset) => word(offset) === tag && word(offset + 2) === 2 && long(offset + 4) >= 19);
-    if (entry === undefined) continue;
-    const start = base + long(entry + 8);
-    const value = Array.from({ length: 10 }, (_, index) => String.fromCharCode(view.getUint8(start + index))).join("");
-    if (!/^\d{4}:\d{2}:\d{2}$/.test(value)) continue;
-    const [year, month, day] = value.split(":").map(Number);
-    const date = civilDate(year, month - 1, day);
-    if (YEARS.includes(year) && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) return value.replaceAll(":", "-");
-  }
-  return null;
-}
-
-async function photoTakenOn(file) {
-  // TIFF metadata is embedded in JPEG EXIF and in many HEIF containers.
-  const length = 512 * 1024;
-  const slices = [file.slice(0, length)];
-  if (file.size > length) slices.push(file.slice(Math.max(length, file.size - length)));
-  for (const part of slices) {
-    const view = new DataView(await part.arrayBuffer());
-    for (let index = 0; index + 8 < view.byteLength; index += 1) {
-      const signature = view.getUint32(index);
-      if (signature !== 0x49492a00 && signature !== 0x4d4d002a) continue;
-      try {
-        const date = tiffDate(view, index);
-        if (date) return date;
-      } catch {
-        // A truncated or unrelated TIFF header does not supply a usable date.
-      }
-    }
-  }
-  return null;
-}
-
-$("#photo-date-suggestion").addEventListener("click", () => {
-  if (!suggestedPhotoDate) return;
-  const date = { mode: "day", value: suggestedPhotoDate };
+$("#apply-exif-date").addEventListener("click", () => {
+  if (!detectedExifDate) return;
   activePrecision = "day";
   form.elements.precision.value = "day";
-  renderDateFields(date);
-  $("#photo-date-suggestion").hidden = true;
-  $("#date-fields input").focus();
+  renderDateFields({ mode: "day", value: detectedExifDate });
+  $("#exif-suggestion").hidden = true;
+  notify("Photo date applied");
 });
-
-let readerTouch;
-const resetReaderDrag = () => {
-  readerTouch = null;
-  reader.classList.remove("drag-dismiss");
-  reader.style.removeProperty("transform");
-};
-reader.addEventListener("touchstart", (event) => {
-  if (event.touches.length !== 1 || reader.scrollTop > 2 || !event.target.closest(".reader-media,.reader-grip")) return;
-  const { clientX, clientY } = event.touches[0];
-  readerTouch = { x: clientX, y: clientY, distance: 0 };
-}, { passive: true });
-reader.addEventListener("touchmove", (event) => {
-  if (!readerTouch || event.touches.length !== 1) return;
-  const { clientX, clientY } = event.touches[0];
-  const x = Math.abs(clientX - readerTouch.x);
-  const y = clientY - readerTouch.y;
-  if (x > 12 && x > Math.abs(y)) { resetReaderDrag(); return; }
-  if (y <= 12 || x >= y * .72) return;
-  if (event.cancelable) event.preventDefault();
-  readerTouch.distance = y;
-  if (!motion.matches) {
-    reader.classList.add("drag-dismiss");
-    reader.style.transform = `translateY(${Math.min(y * .76, 180)}px)`;
-  }
-}, { passive: false });
-reader.addEventListener("touchend", () => {
-  if (readerTouch?.distance > 85) reader.close();
-  resetReaderDrag();
-});
-reader.addEventListener("touchcancel", resetReaderDrag);
-reader.addEventListener("close", resetReaderDrag);
-
 
 $("#photos").addEventListener("change", async (event) => {
   if (busy || photoTask) return;
@@ -1239,21 +2029,36 @@ $("#photos").addEventListener("change", async (event) => {
   const slots = MAX_PHOTOS - draftPhotos.length;
   $("#editor-error").textContent = files.length > slots ? `You can add up to ${MAX_PHOTOS} photos.` : "";
   $("#save-memory").disabled = true;
+
+  // Read existing hashes to quietly catch duplicate uploads
+  const existingHashes = new Set();
+  if (database) {
+    try {
+      const all = await idbGetAllEntries("photos");
+      for (const record of all.values()) if (record?.hash) existingHashes.add(record.hash);
+    } catch {}
+  }
+
   photoTask = (async () => {
     for (const file of files.slice(0, slots)) {
       try {
-        draftPhotos.push(await processPhoto(file));
-        renderDraftPhotos();
-        if (!editingId && !suggestedPhotoDate) {
-          suggestedPhotoDate = await photoTakenOn(file).catch(() => null);
-          if (suggestedPhotoDate) {
-            const suggestion = $("#photo-date-suggestion");
-            suggestion.textContent = "Use photo date · " + dateLabel({ mode: "day", value: suggestedPhotoDate });
-            suggestion.hidden = false;
+        if (!detectedExifDate) {
+          const exif = await extractExifDate(file);
+          if (exif) {
+            detectedExifDate = exif;
+            $("#exif-suggestion-text").textContent = `Photo date detected: ${dateLabel({ mode: "day", value: exif })}`;
+            $("#exif-suggestion").hidden = false;
           }
         }
+        const { ref, hash } = await processPhotoFile(file);
+        if (hash && existingHashes.has(hash)) {
+          notify("Heads up: a matching photo is already in your vault");
+        }
+        if (hash) existingHashes.add(hash);
+        draftPhotos.push(ref);
+        renderDraftPhotos();
       } catch {
-        $("#editor-error").textContent = "One or more photos could not be opened. Try a JPG or PNG copy.";
+        $("#editor-error").textContent = "One or more photos couldn’t be opened. Try a JPG or PNG copy.";
       }
     }
   })();
@@ -1274,8 +2079,9 @@ form.addEventListener("submit", async (event) => {
     return;
   }
   const story = $("#memory-input-story").value.trim();
-  if (!draftPhotos.length && !story && !editingId) {
-    $("#editor-error").textContent = "Add a photo or write a few words.";
+  if (letterDraft && !story) {
+    $("#editor-error").textContent = "Write a few words for this letter.";
+    $("#memory-input-story").focus();
     return;
   }
   let place;
@@ -1285,27 +2091,34 @@ form.addEventListener("submit", async (event) => {
     $("#editor-error").textContent = error.message;
     return;
   }
+  const existing = editingId ? state.memories.find((m) => m.id === editingId) : null;
   const record = {
-    id: editingId ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (number) => number.toString(16)).join("-"),
+    id: editingId ?? makeId("mem"),
     title,
     story,
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
-    photos: [...draftPhotos],
+    photos: letterDraft ? [] : [...draftPhotos],
     place,
+    milestone: $("#memory-milestone").checked,
+    partnerNote: existing?.partnerNote ?? null,
     sample: false
   };
   setBusy(true);
   try {
-    await persist({ record });
+    await persist((latest) => ({
+      ...latest,
+      memories: [...latest.memories.filter((entry) => entry.id !== record.id), record]
+    }));
+    clearEditorDraft();
     editor.close();
     if (reader.open) reader.close();
     filter = "all";
+    const targetYear = dateParts(record.date)[0];
     refreshHome();
-    renderTimeline(record.id);
-    const saved = [...timeline.querySelectorAll("[data-memory-id]")].find((card) => card.dataset.memoryId === record.id);
-    saved?.scrollIntoView({ block: "nearest" });
-    notify(record.photos.length ? "Memory saved" : "Letter saved");
+    renderTimeline(targetYear, record.id);
+    if (location.hash !== "#memories") location.hash = "#memories";
+    notify(record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`);
   } catch {
     $("#editor-error").textContent = "This browser couldn’t save the memory. Your draft is still here.";
   } finally {
@@ -1317,11 +2130,11 @@ $("#delete-memory").addEventListener("click", async () => {
   if (busy || photoTask || !editingId || !window.confirm("Delete this memory from this browser?")) return;
   setBusy(true);
   try {
-    await persist({ removeId: editingId });
+    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
     editor.close();
     if (reader.open) reader.close();
     refreshHome();
-    renderTimeline();
+    renderTimeline(activeYear);
     notify("Memory deleted");
   } catch {
     $("#editor-error").textContent = "The memory couldn’t be deleted.";
@@ -1330,6 +2143,27 @@ $("#delete-memory").addEventListener("click", async () => {
   }
 });
 
+$("#cover-photo-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file || busy) return;
+  try {
+    const { ref } = await processPhotoFile(file);
+    pendingCoverPhoto = ref;
+    renderCoverPreview(ref);
+  } catch {
+    $("#settings-error").textContent = "That photo couldn’t be opened. Try a JPG or PNG copy.";
+  }
+});
+
+$("#remove-cover-photo").addEventListener("click", () => {
+  pendingCoverPhoto = null;
+  renderCoverPreview(null);
+});
+
+$("#export-ics").addEventListener("click", exportAnniversaryIcs);
+$("#export-backup").addEventListener("click", exportVaultBackup);
+
 $("#settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) return;
@@ -1337,10 +2171,19 @@ $("#settings-form").addEventListener("submit", async (event) => {
   try {
     const anniversary = $("#settings-date").value;
     const author = $("#settings-author").value;
-    await persist({ settings: { anniversary, author, coverPhoto: coverDraft, setupComplete: true } });
+    const lockEnabled = $("#settings-lock-enabled").checked;
+    const coverPhoto = pendingCoverPhoto === undefined ? state.coverPhoto : pendingCoverPhoto;
+    await persist((latest) => ({
+      ...latest,
+      anniversary,
+      author,
+      lockEnabled,
+      coverPhoto,
+      personalised: true
+    }));
     settings.close();
     refreshHome();
-    renderTimeline();
+    renderTimeline(activeYear);
     notify("Settings saved");
   } catch {
     $("#settings-error").textContent = "This browser couldn’t save your settings.";
@@ -1353,10 +2196,10 @@ $("#clear-samples").addEventListener("click", async () => {
   if (busy || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
   setBusy(true);
   try {
-    await persist({ clearSamples: true });
+    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => !entry.sample) }));
     settings.close();
     refreshHome();
-    renderTimeline();
+    renderTimeline(activeYear);
     notify("Sample memories removed");
   } catch {
     $("#settings-error").textContent = "The sample memories couldn’t be removed.";
@@ -1365,72 +2208,30 @@ $("#clear-samples").addEventListener("click", async () => {
   }
 });
 
-const entrance = $("#entrance");
-const entranceForm = $("#entrance-form");
-const entranceCode = $("#entrance-code");
-const entranceDate = $("#entrance-date");
-let unlockMode = "passcode";
-
-function setUnlockMode(mode) {
-  unlockMode = mode;
-  const useDate = mode === "date";
-  entranceCode.disabled = entranceCode.parentElement.hidden = useDate;
-  entranceDate.disabled = entranceDate.parentElement.hidden = !useDate;
-  entranceDate.required = useDate;
-  $("#entrance-error").textContent = "";
-  slideChoice($(".entrance-modes"), [...entrance.querySelectorAll("[data-unlock-mode]")], mode, "unlockMode");
-}
-
-function lockJournal() {
-  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  const shell = $("#app-shell");
-  shell.inert = shell.hidden = true;
-  entranceForm.reset();
-  setUnlockMode("passcode");
-  entrance.hidden = false;
-  entranceCode.focus({ preventScroll: true });
-  syncClock();
-}
-
-entranceForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const [year, month, day] = state.anniversary.split("-");
-  const correct = unlockMode === "date"
-    ? entranceDate.value === state.anniversary
-    : entranceCode.value === day + month + year;
-  if (!correct) {
-    $("#entrance-error").textContent = "That date didn’t open the journal. Try again.";
-    (unlockMode === "date" ? entranceDate : entranceCode).focus();
-    return;
-  }
-  entranceForm.reset();
-  $("#entrance-error").textContent = "";
-  entrance.hidden = true;
-  const shell = $("#app-shell");
-  shell.hidden = shell.inert = false;
-  if (!motion.matches) {
-    shell.animate([{ opacity: 0, transform: "translateY(13px)" }, { opacity: 1, transform: "none" }], {
-      duration: 380, easing: "cubic-bezier(.22,1,.36,1)"
-    });
-  }
-  showCurrentPage(true);
-});
-
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) lockJournal();
+  if (event.persisted && state.lockEnabled !== false && !isWithinUnlockGrace()) lockJournal();
 });
 
 async function start() {
   try {
     database = await connectDatabase();
-    state = await storedState() ?? state;
+    await hydratePhotoCache();
+    const saved = await idbGet("vault", "local-vault");
+    if (saved) state = await migrateLegacyPhotos(saved);
   } catch {
     notify("Browser storage is unavailable. Saving is disabled.");
   }
+
   refreshHome();
-  renderTimeline();
-  showCurrentPage();
+  renderTimeline(CURRENT_YEAR);
   $("#unlock-app").disabled = false;
+
+  if (isWithinUnlockGrace()) {
+    revealVault(false);
+  } else {
+    setUnlockMode("passcode");
+    showCurrentPage(false);
+  }
 }
 
 start();
