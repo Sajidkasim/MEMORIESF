@@ -1,0 +1,14 @@
+{
+  "id": "./",
+  "name": "Evermore",
+  "short_name": "Evermore",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f9f6ef",
+  "theme_color": "#f9f6ef",
+  "icons": [
+    { "src": "assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/evermore.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
