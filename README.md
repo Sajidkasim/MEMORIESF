@@ -7,7 +7,7 @@ An iPhone-first private memory vault for Sajid & Flaka (`2013` to today), built 
 - `public/` — Zero-dependency mobile-first frontend (`index.html`, `styles.css`, `app.js`, `manifest.webmanifest`, `assets/`).
 - `worker/index.js` — Cloudflare Worker serving `public/` assets and authenticated `/api/*` routes (WebAuthn ES256 Face ID Passkeys, one-time invite links, delta sync, and private R2 photo streaming).
 - `migrations/0001_init.sql` — Cloudflare D1 SQLite schema (already applied to `memories-sf-db`).
-- `cloudflare.config.ts` — Cloudflare CLI (`cf`) project configuration wired to D1 (`memories-sf-db`) and private R2 (`memories-sf-photos`).
+- `wrangler.jsonc` — Cloudflare Workers Builds configuration wired to D1 (`memories-sf-db`), private R2 (`memories-sf-photos`), and Static Assets (`./public`).
 
 ## Run Locally
 
