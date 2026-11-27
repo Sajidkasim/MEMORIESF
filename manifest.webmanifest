@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#21191f",
-  "theme_color": "#21191f",
+  "background_color": "#f8edf1",
+  "theme_color": "#f8edf1",
   "icons": [
     { "src": "assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
     { "src": "assets/evermore.svg", "sizes": "any", "type": "image/svg+xml" }

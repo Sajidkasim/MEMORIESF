@@ -12,6 +12,7 @@ const icons = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   edit: '<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11Z"/>',
+  pin: '<path d="M20 10c0 6-8 11-8 11s-8-5-8-11a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   letter: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6M4 17l5-5m11 5-5-5"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 16-5-5-8 10"/>'
 };
@@ -60,7 +61,7 @@ function sample(id, title, date, author, story, ...photos) {
 function initialState() {
   const memories = [
     { id: "our-beginning", title: "Where it all began", date: { mode: "day", value: ANNIVERSARY }, author: "Sajid & Flaka", story: "The day we met and got together.", photos: [photo("december")], sample: false },
-    sample("slow", "A little slower by the lake", { mode: "day", value: "2026-09-13" }, "Flaka", "The light went soft, the boats came in, and we decided dinner could wait a little longer.", "lake", "ferry"),
+    sample("slow", "A little slower by the lake", { mode: "day", value: "2026-09-13" }, "Flaka", "The light went soft, the boats came in, and we decided dinner could wait a little longer.", "lake-como", "ferry"),
     sample("coffee", "Coffee in the sun", { mode: "month", year: 2026, month: 5 }, "Sajid", "We found the little table by the window and stayed for a second cup.", "coffee"),
     sample("coast", "The long way back", { mode: "month", year: 2026, month: 3 }, "Flaka", "We took the coastal path home. Windy, cold, and worth it.", "coast"),
     sample("ferry", "The last ferry", { mode: "season", year: 2025, season: "Summer" }, "Sajid", "The sky had already gone pink by the time we made it to the crossing.", "ferry"),
@@ -68,7 +69,7 @@ function initialState() {
     sample("rain", "A rainy evening out", { mode: "month", year: 2022, month: 12 }, "Sajid", "We stopped under the lights to wait for the rain to pass.", "december"),
     sample("window", "The table by the window", { mode: "year", year: 2019 }, "Flaka", "Somehow, we always ended up at the same little spot.", "coffee"),
     sample("summer", "A summer by the sea", { mode: "season", year: 2016, season: "Summer" }, "Flaka", "The sand was still warm when we headed back along the path.", "coast", "ferry"),
-    sample("harbour", "Along the harbour", { mode: "month", year: 2014, month: 8 }, "Sajid", "We watched the boats and made plans for the next time.", "lake")
+    sample("harbour", "Along the harbour", { mode: "month", year: 2014, month: 8 }, "Sajid", "We watched the boats and made plans for the next time.", "lake-como")
   ];
   return { memories, anniversary: ANNIVERSARY, author: "Sajid" };
 }
@@ -176,7 +177,8 @@ function withIcon(node, name) {
 
 function displayImage(src, className = "", loading = "eager") {
   const img = element("img", className);
-  img.src = src;
+  // Keep the original sample path usable for entries saved in the earlier beta.
+  img.src = src === "assets/lake.jpg" ? "assets/lake-como.jpg" : src;
   img.alt = "";
   img.loading = loading;
   img.draggable = false;
@@ -227,12 +229,18 @@ function renderMemory(memory) {
     cover.append(gallery);
   }
 
+  const place = placeFor(memory);
   const heading = element("div", "cover-heading");
   heading.append(
     element("time", "cover-date", dateLabel(memory.date)),
     element("h3", "", memory.title),
     element("span", "cover-byline", memory.sample ? `From ${memory.author} · Sample` : `From ${memory.author}`)
   );
+  if (place) {
+    const tag = element("span", "cover-place");
+    tag.append(withIcon(element("span"), "pin"), document.createTextNode(place.name));
+    heading.append(tag);
+  }
   cover.append(heading);
 
   const details = element("section", letter ? "memory-details letter-details" : "memory-details");
@@ -334,7 +342,6 @@ function setActive(index) {
   document.querySelectorAll("[data-step]").forEach((button) => {
     button.disabled = !entries[index + Number(button.dataset.step)];
   });
-  renderYearLists();
   renderFilmstrip();
 }
 
@@ -372,6 +379,7 @@ function renderDeck(targetYear = year, targetId = entries[activeIndex]?.memory?.
     date.dateTime = state.anniversary;
     date.textContent = dateLabel({ mode: "day", value: state.anniversary });
   });
+  measureDeckStep();
   scrollToEntry(index);
 }
 
@@ -383,14 +391,17 @@ function jumpToYear(targetYear, targetId) {
   else renderDeck(targetYear, targetId ?? null);
 }
 
+let deckStep = 0;
+function measureDeckStep() {
+  deckStep = deck.children.length > 1 ? deck.children[1].offsetLeft - deck.children[0].offsetLeft : 0;
+}
+
 let scrollFrame = 0;
 deck.addEventListener("scroll", () => {
   if (scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
-    if (deck.children.length < 2) return;
-    const step = deck.children[1].offsetLeft - deck.children[0].offsetLeft;
-    if (step > 0) setActive(Math.round(deck.scrollLeft / step));
+    if (deckStep > 0) setActive(Math.round(deck.scrollLeft / deckStep));
   });
 }, { passive: true });
 
@@ -398,6 +409,7 @@ let deckWidth = 0;
 new ResizeObserver(() => {
   if (deck.clientWidth === deckWidth) return;
   deckWidth = deck.clientWidth;
+  measureDeckStep();
   scrollToEntry(activeIndex);
 }).observe(deck);
 
@@ -522,6 +534,7 @@ function openEditor(memory, format = "photo") {
     : (editingId ? "Edit memory" : "Add a photo memory");
   $("#memory-input-title").value = memory?.title ?? "";
   $("#memory-input-story").value = memory?.story ?? "";
+  loadPlaceFields(memory);
   const authorField = $("#memory-input-author");
   authorField.querySelector('option[value="Sajid & Flaka"]')?.remove();
   if (memory?.author === "Sajid & Flaka") authorField.append(new Option(memory.author, memory.author));
@@ -617,6 +630,209 @@ function setBusy(value) {
   document.querySelectorAll(".form-footer button, #clear-samples").forEach((button) => { button.disabled = value; });
 }
 
+const knownPlaces = {
+  "Preston, UK": [53.76, -2.70],
+  "Manchester, UK": [53.48, -2.24],
+  "London, UK": [51.51, -0.13],
+  "Blackpool, UK": [53.82, -3.05],
+  "Lytham, UK": [53.74, -2.96],
+  "Lake District, UK": [54.48, -3.08],
+  "York, UK": [53.96, -1.08],
+  "Edinburgh, UK": [55.95, -3.19],
+  "Dorset coast, UK": [50.62, -2.26],
+  "Lake Como, Italy": [45.99, 9.26],
+  "Paris, France": [48.86, 2.35],
+  "Lisbon, Portugal": [38.72, -9.14],
+  "Barcelona, Spain": [41.39, 2.17],
+  "New York, USA": [40.71, -74.01],
+  "Tirana, Albania": [41.33, 19.82],
+  "Amsterdam, Netherlands": [52.37, 4.89],
+  "Istanbul, Türkiye": [41.01, 28.98]
+};
+const samplePlaces = {
+  slow: "Lake Como, Italy",
+  coast: "Dorset coast, UK",
+  rain: "Edinburgh, UK",
+  harbour: "Lisbon, Portugal"
+};
+const worldBounds = [0, 0, 720, 360];
+let mapWorld = false;
+let mapPlaces = [];
+
+function placeCoordinates(name) {
+  const match = Object.keys(knownPlaces).find((label) => label.toLowerCase() === name.toLowerCase());
+  return match ? knownPlaces[match] : null;
+}
+
+function placeFor(memory) {
+  if (memory.place) return memory.place;
+  const name = memory.sample ? samplePlaces[memory.id] : null;
+  if (!name) return null;
+  const [lat, lng] = knownPlaces[name];
+  return { name, lat, lng };
+}
+
+function pinned(place) {
+  return Number.isFinite(place.lat) && Number.isFinite(place.lng);
+}
+
+function loadPlaceFields(memory) {
+  const place = memory ? placeFor(memory) : null;
+  $("#memory-place").value = place?.name ?? "";
+  const suggested = place && placeCoordinates(place.name);
+  const custom = place && pinned(place) && (!suggested || suggested[0] !== place.lat || suggested[1] !== place.lng);
+  $("#memory-latitude").value = custom ? place.lat : "";
+  $("#memory-longitude").value = custom ? place.lng : "";
+  $("#coordinate-fields").open = Boolean(custom);
+}
+
+function readPlaceFields() {
+  const name = $("#memory-place").value.trim();
+  const latitude = $("#memory-latitude").value;
+  const longitude = $("#memory-longitude").value;
+  if ((latitude || longitude) && (!name || !latitude || !longitude)) {
+    throw new Error("Add a place name and both coordinates for a custom pin.");
+  }
+  if (!name) return null;
+  const coordinates = latitude ? [Number(latitude), Number(longitude)] : placeCoordinates(name);
+  return coordinates ? { name, lat: coordinates[0], lng: coordinates[1] } : { name };
+}
+
+function civilDate(year, month, day) {
+  return new Date(Date.UTC(year, month, day));
+}
+
+function plusMonths(date, amount) {
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + amount;
+  const lastDay = civilDate(year, month + 1, 0).getUTCDate();
+  return civilDate(year, month, Math.min(date.getUTCDate(), lastDay));
+}
+
+function togetherDuration(start, today) {
+  if (today < start) return null;
+  let months = (today.getUTCFullYear() - start.getUTCFullYear()) * 12
+    + today.getUTCMonth() - start.getUTCMonth();
+  if (plusMonths(start, months) > today) months -= 1;
+  const days = Math.round((today - plusMonths(start, months)) / 86400000);
+  return [[Math.floor(months / 12), "year"], [months % 12, "month"], [days, "day"]];
+}
+
+function firstMemory() {
+  return state.memories.find((memory) => memory.id === "our-beginning");
+}
+
+function openTogether() {
+  const [y, m, d] = state.anniversary.split("-").map(Number);
+  const now = new Date();
+  const duration = togetherDuration(civilDate(y, m - 1, d), civilDate(now.getFullYear(), now.getMonth(), now.getDate()));
+  const container = $("#together-duration");
+  container.replaceChildren();
+  if (duration) {
+    for (const [value, unit] of duration) {
+      const item = element("span");
+      item.append(element("strong", "", value), element("small", "", value === 1 ? unit : `${unit}s`));
+      container.append(item);
+    }
+  } else {
+    container.append(element("p", "settings-note", "Your selected date is still ahead."));
+  }
+  const photoMemory = firstMemory();
+  const image = photoMemory ? memoryPhotos(photoMemory)[0] : null;
+  $("#together-photo").replaceChildren(...(image ? [displayImage(image)] : []));
+  $("#together-dialog").showModal();
+}
+
+function mapPoint(place) {
+  return [(place.lng + 180) * 2, (90 - place.lat) * 2];
+}
+
+function fittedBounds(points) {
+  if (!points.length) return worldBounds;
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+  const top = Math.min(...ys);
+  const bottom = Math.max(...ys);
+  const width = Math.min(720, Math.max(28, right - left + 24, (bottom - top + 24) * 2));
+  const height = width / 2;
+  return [
+    Math.min(720 - width, Math.max(0, (left + right - width) / 2)),
+    Math.min(360 - height, Math.max(0, (top + bottom - height) / 2)),
+    width,
+    height
+  ];
+}
+
+function renderMap() {
+  const pinGroups = new Map();
+  for (const item of mapPlaces.filter(({ place }) => pinned(place))) {
+    const key = `${item.place.lat},${item.place.lng}`;
+    if (!pinGroups.has(key)) pinGroups.set(key, []);
+    pinGroups.get(key).push(item);
+  }
+  const groups = [...pinGroups.values()];
+  const points = groups.map(([{ place }]) => mapPoint(place));
+  const [left, top, width, height] = mapWorld ? worldBounds : fittedBounds(points);
+  $("#places-map").setAttribute("viewBox", [left, top, width, height].join(" "));
+  const pins = $("#map-pins");
+  pins.replaceChildren();
+  groups.forEach((items, index) => {
+    const [{ memory, place }] = items;
+    const [x, y] = points[index];
+    const button = withIcon(element("button", "map-pin"), "pin");
+    button.type = "button";
+    button.style.left = `${(x - left) * 100 / width}%`;
+    button.style.top = `${(y - top) * 100 / height}%`;
+    const label = items.length > 1 ? `${place.name}, ${countLabel(items.length)}` : place.name;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    if (items.length === 1) button.dataset.placeMemory = memory.id;
+    else button.dataset.placeGroup = memory.id;
+    pins.append(button);
+  });
+  $("#map-zoom").hidden = !points.length;
+  $("#map-zoom").textContent = mapWorld ? "Fit pins" : "World view";
+}
+
+function openMap() {
+  mapPlaces = [...state.memories].sort((a, b) => sortValue(b) - sortValue(a))
+    .map((memory) => ({ memory, place: placeFor(memory) })).filter(({ place }) => place);
+  mapWorld = false;
+  $("#land-shape").setAttribute("d", WORLD_LAND);
+  renderMap();
+  const count = new Set(mapPlaces.map(({ place }) => place.name.toLowerCase())).size;
+  $("#map-summary").textContent = count ? `${count} ${count === 1 ? "place" : "places"} in our story` : "No places yet. Add a place when you edit a memory.";
+  const list = $("#place-list");
+  list.replaceChildren();
+  for (const { memory, place } of mapPlaces) {
+    const button = element("button", "place-row");
+    button.type = "button";
+    button.dataset.placeMemory = memory.id;
+    const images = memoryPhotos(memory);
+    const thumbnail = images.length ? displayImage(images[0]) : withIcon(element("span"), "letter");
+    const copy = element("span");
+    const details = `${place.name}${pinned(place) ? "" : " · No pin"}${memory.sample ? " · Sample" : ""}`;
+    copy.append(element("strong", "", memory.title), element("small", "", details));
+    button.append(thumbnail, copy);
+    list.append(button);
+  }
+  $("#map-dialog").showModal();
+  $("#map-dialog").scrollTop = 0;
+}
+
+$("#map-zoom").addEventListener("click", () => {
+  mapWorld = !mapWorld;
+  renderMap();
+});
+$("#known-places").append(...Object.keys(knownPlaces).map((name) => new Option(name)));
+$("#memory-place").addEventListener("input", () => {
+  $("#memory-latitude").value = "";
+  $("#memory-longitude").value = "";
+});
+
+
 document.querySelectorAll("[data-icon]").forEach((node) => withIcon(node, node.dataset.icon));
 
 document.addEventListener("click", (event) => {
@@ -625,7 +841,10 @@ document.addEventListener("click", (event) => {
   if (button.hasAttribute("data-close")) {
     if (!busy && !photoTask) button.closest("dialog").close();
   } else if (button.dataset.open === "years") {
+    renderYearLists();
     yearDialog.showModal();
+  } else if (button.dataset.open === "map") {
+    openMap();
   } else if (button.dataset.open === "settings") {
     openSettings();
   } else if (button.dataset.year) {
@@ -642,9 +861,20 @@ document.addEventListener("click", (event) => {
     compose.close();
     openEditor(null, button.dataset.compose);
   } else if (button.dataset.action === "anniversary") {
-    const beginning = state.memories.find((entry) => entry.id === "our-beginning");
+    openTogether();
+  } else if (button.dataset.action === "first-memory") {
+    $("#together-dialog").close();
+    const beginning = firstMemory();
     const beginningYear = beginning ? dateParts(beginning.date)[0] : Number(state.anniversary.slice(0, 4));
     jumpToYear(beginningYear, beginning?.id);
+  } else if (button.dataset.placeMemory) {
+    $("#map-dialog").close();
+    const memory = state.memories.find(({ id }) => id === button.dataset.placeMemory);
+    if (memory) jumpToYear(dateParts(memory.date)[0], memory.id);
+  } else if (button.dataset.placeGroup) {
+    const row = [...$("#place-list").children].find((item) => item.dataset.placeMemory === button.dataset.placeGroup);
+    row?.focus();
+    row?.scrollIntoView({ block: "nearest" });
   }
 });
 
@@ -710,6 +940,12 @@ form.addEventListener("submit", async (event) => {
     $("#memory-input-story").focus();
     return;
   }
+  let place;
+  try { place = readPlaceFields(); }
+  catch (error) {
+    $("#editor-error").textContent = error.message;
+    return;
+  }
   const record = {
     id: editingId ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (number) => number.toString(16)).join("-"),
     title,
@@ -717,6 +953,7 @@ form.addEventListener("submit", async (event) => {
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
     photos: [...draftPhotos],
+    place,
     sample: false
   };
   setBusy(true);
