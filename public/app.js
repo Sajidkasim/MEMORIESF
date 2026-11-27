@@ -541,29 +541,6 @@ function carousel(track, onSelect) {
   let index = -1;
   let stride = 0;
   let frame = 0;
-  let styled = new Set();
-
-  function paint(position) {
-    if (motion.matches) return;
-    const closest = Math.round(position);
-    const nearby = new Set();
-    for (const offset of [-1, 0, 1]) {
-      const slide = track.children[closest + offset];
-      if (!slide) continue;
-      const surface = slide.firstElementChild;
-      const delta = Math.max(-1, Math.min(1, closest + offset - position));
-      const distance = Math.abs(delta);
-      surface.style.setProperty("--pull", `${delta * -8}px`);
-      surface.style.setProperty("--lift", `${distance * 10}px`);
-      surface.style.setProperty("--settle", String(1 - distance * 0.04));
-      surface.style.setProperty("--presence", String(1 - distance * 0.2));
-      nearby.add(surface);
-    }
-    for (const surface of styled) {
-      if (!nearby.has(surface)) surface.removeAttribute("style");
-    }
-    styled = nearby;
-  }
 
   function select(next, force = false) {
     if (!track.children[next] || (!force && next === index)) return;
@@ -585,7 +562,6 @@ function carousel(track, onSelect) {
     frame = 0;
     if (!stride) return;
     const position = Math.max(0, Math.min(track.children.length - 1, track.scrollLeft / stride));
-    paint(position);
     select(Math.round(position));
   }
 
@@ -597,7 +573,6 @@ function carousel(track, onSelect) {
     }
     track.scrollTo({ left: to * stride, behavior: "instant" });
     select(to);
-    paint(to);
   }
 
   function measure() {
@@ -627,7 +602,6 @@ function carousel(track, onSelect) {
     reset(to = 0) {
       index = -1;
       stride = 0;
-      styled.clear();
       for (const slide of track.children) slide.inert = true;
       measure();
       if (track.children[to]) move(to, false);
@@ -2129,6 +2103,10 @@ function applyTheme() {
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
   $('meta[name="theme-color"]').content = theme === "dark" ? "#20181d" : "#f7f2ee";
+  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png" : "assets/icon-light-180.png";
+  document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
+  const touchIcon = $("#apple-touch-icon-link");
+  if (touchIcon) touchIcon.href = iconSrc;
 }
 
 const entrance = $("#entrance");
