@@ -1198,6 +1198,32 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
 .cover-setting-controls small { color: var(--muted); font-size: .77rem; margin: 2px 0 8px; }
 .cover-buttons { display: flex; align-items: center; gap: 10px; }
 .cover-upload { position: relative; min-height: 36px; padding-inline: 12px; font-size: .8rem; cursor: pointer; }
+.restore-upload { min-height: 44px; padding-inline: 14px; font-size: .88rem; width: 100%; justify-content: flex-start; }
+.auth-actions { display: grid; gap: 9px; width: min(100%, 295px); }
+.auth-actions > button { width: 100%; }
+.cloud-box {
+  display: grid;
+  gap: 11px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.cloud-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cloud-box-head strong, .cloud-box-head small { display: block; }
+.cloud-box-head strong { font-size: .92rem; }
+.cloud-box-head small { color: var(--muted); font-size: .77rem; margin-top: 2px; }
+.cloud-box-head .subtle { min-height: 36px; padding-inline: 12px; font-size: .8rem; }
+.cloud-box-actions { display: grid; gap: 7px; }
+.cloud-box-actions .subtle { width: 100%; justify-content: flex-start; min-height: 40px; font-size: .84rem; }
+.invite-result { display: grid; gap: 7px; padding-top: 8px; border-top: 1px solid var(--line); }
+.invite-result small { color: var(--muted); font-size: .77rem; }
+.invite-result input { font-size: .82rem !important; min-height: 38px !important; }
 .settings-utilities { display: grid; gap: 8px; }
 .settings-utilities .subtle { justify-content: flex-start; width: 100%; }
 .settings-links { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }

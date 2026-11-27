@@ -19,7 +19,10 @@ const icons = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
   spark: '<path d="m12 3 2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1Z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4m8-4v4M3 10h18"/>',
-  download: '<path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>'
+  download: '<path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>',
+  upload: '<path d="M12 15V4m0 0-4 4m4-4 4 4M4 19h16"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2m-5 0 2 2"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 1 0 7.1 7.1L13 19.1"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -134,6 +137,13 @@ let yearList = [];
 const yearScrollOffsets = new Map();
 const photoUrlCache = new Map();
 const photoThumbCache = new Map();
+
+let cloudMode = false;
+let cloudUser = null;
+let cloudPasskeyCount = 0;
+let lastSyncedAt = null;
+let syncInFlight = false;
+let activeInviteToken = null;
 
 /* ------------------------------------------------------------------
    IndexedDB v2 (Separated Metadata Vault + Dedicated Photo Store)
@@ -287,6 +297,12 @@ async function migrateLegacyPhotos(saved) {
 function resolvePhotoSrc(ref, preferThumb = false) {
   if (!ref) return "";
   if (ref === "assets/lake.jpg") return "assets/lake-como.jpg";
+  if (ref.startsWith("cloud:")) {
+    const id = ref.slice(6);
+    if (preferThumb && photoThumbCache.has(id)) return photoThumbCache.get(id);
+    if (!preferThumb && photoUrlCache.has(id)) return photoUrlCache.get(id);
+    return `/api/photos/${encodeURIComponent(id)}?size=${preferThumb ? "thumb" : "full"}`;
+  }
   if (ref.startsWith("idb:")) {
     const id = ref.slice(4);
     if (preferThumb && photoThumbCache.has(id)) return photoThumbCache.get(id);
@@ -402,11 +418,21 @@ async function processPhotoFile(file) {
 
     const [blob, thumbBlob] = await Promise.all([makeBlob(1600, 0.86), makeBlob(560, 0.8)]);
     const hash = await hashBlob(blob);
+
+    if (cloudMode && cloudUser) {
+      const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
+      const id = uploaded.id;
+      if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
+      photoUrlCache.set(id, URL.createObjectURL(blob));
+      photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
+      return { ref: uploaded.ref, hash, duplicate: Boolean(uploaded.duplicate) };
+    }
+
     const id = makeId("img");
     if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
     photoUrlCache.set(id, URL.createObjectURL(blob));
     photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
-    return { ref: `idb:${id}`, hash };
+    return { ref: `idb:${id}`, hash, duplicate: false };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -1655,6 +1681,8 @@ function openSettings() {
   $("#settings-lock-enabled").checked = state.lockEnabled !== false;
   $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
   $("#settings-error").textContent = "";
+  $("#invite-result").hidden = true;
+  refreshCloudSettingsUI();
   renderCoverPreview(state.coverPhoto);
   settings.showModal();
 }
@@ -1707,7 +1735,10 @@ async function exportVaultBackup() {
     if (database) {
       const entries = await idbGetAllEntries("photos");
       for (const [id, record] of entries) {
-        if (record?.blob) photosOut[`idb:${id}`] = await blobToDataUrl(record.blob);
+        if (record?.blob) {
+          photosOut[`idb:${id}`] = await blobToDataUrl(record.blob);
+          photosOut[`cloud:${id}`] = photosOut[`idb:${id}`];
+        }
       }
     }
     const payload = {
@@ -1723,6 +1754,355 @@ async function exportVaultBackup() {
     notify("Vault backup downloaded");
   } catch {
     notify("Could not export backup");
+  }
+}
+
+async function importVaultBackup(file) {
+  if (!file || busy) return;
+  setBusy(true);
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.memories)) throw new Error("Not a Memories SF backup file.");
+    const embedded = data.embeddedPhotos || {};
+    const refMap = new Map();
+
+    const restoreRef = async (ref) => {
+      if (!ref || typeof ref !== "string") return ref;
+      if (refMap.has(ref)) return refMap.get(ref);
+      const dataUrl = embedded[ref];
+      if (!dataUrl || !dataUrl.startsWith("data:image/")) return ref;
+      const blob = await dataUrlToBlob(dataUrl);
+      if (cloudMode && cloudUser) {
+        const uploaded = await uploadPhotoBlobsToCloud(blob, blob);
+        refMap.set(ref, uploaded.ref);
+        return uploaded.ref;
+      }
+      const id = makeId("img");
+      const hash = await hashBlob(blob);
+      if (database) await idbPut("photos", id, { blob, thumbBlob: blob, hash });
+      photoUrlCache.set(id, URL.createObjectURL(blob));
+      photoThumbCache.set(id, photoUrlCache.get(id));
+      const localRef = `idb:${id}`;
+      refMap.set(ref, localRef);
+      return localRef;
+    };
+
+    const restoredMemories = [];
+    for (const memory of data.memories) {
+      const nextPhotos = [];
+      for (const ref of memory.photos ?? []) nextPhotos.push(await restoreRef(ref));
+      const record = { ...memory, photos: nextPhotos, sample: false };
+      restoredMemories.push(record);
+      if (cloudMode && cloudUser) await cloudUpsertMemory(record);
+    }
+
+    const coverPhoto = data.coverPhoto ? await restoreRef(data.coverPhoto) : state.coverPhoto;
+    const anniversary = data.anniversary || state.anniversary;
+    await persist((latest) => {
+      const byId = new Map(latest.memories.map((m) => [m.id, m]));
+      for (const m of restoredMemories) byId.set(m.id, m);
+      return { ...latest, anniversary, coverPhoto, memories: [...byId.values()] };
+    });
+    if (cloudMode && cloudUser) {
+      await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled: state.lockEnabled, personalised: true });
+    }
+    settings.close();
+    refreshHome();
+    renderTimeline(activeYear);
+    notify(`Restored ${countLabel(restoredMemories.length)}`);
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not restore backup file.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Cloud Sync & Passkey (Face ID / WebAuthn) Client
+------------------------------------------------------------------ */
+
+function bytesToBase64UrlClient(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytesClient(str) {
+  const padded = String(str).replace(/-/g, "+").replace(/_/g, "/") + "==".slice((2 - String(str).length * 3) & 3);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function apiFetch(path, options = {}) {
+  const res = await fetch(path, { credentials: "same-origin", ...options });
+  const isJson = (res.headers.get("Content-Type") || "").includes("application/json");
+  const payload = isJson ? await res.json().catch(() => ({})) : {};
+  if (!res.ok) {
+    const err = new Error(payload.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return payload;
+}
+
+async function uploadPhotoBlobsToCloud(fullBlob, thumbBlob) {
+  const fd = new FormData();
+  fd.append("full", fullBlob, "photo.jpg");
+  fd.append("thumb", thumbBlob, "thumb.jpg");
+  return apiFetch("/api/photos", { method: "POST", body: fd });
+}
+
+async function cloudUpsertMemory(record) {
+  return apiFetch(`/api/memories/${encodeURIComponent(record.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(record)
+  });
+}
+
+async function cloudSavePartnerNote(memoryId, partnerNote) {
+  return apiFetch(`/api/memories/${encodeURIComponent(memoryId)}/partner-note`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(partnerNote ?? { text: null })
+  });
+}
+
+async function cloudDeleteMemory(memoryId) {
+  return apiFetch(`/api/memories/${encodeURIComponent(memoryId)}`, { method: "DELETE" });
+}
+
+async function cloudSaveSettings(payload) {
+  return apiFetch("/api/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+function refreshCloudSettingsUI() {
+  const box = $("#cloud-account-box");
+  const logoutBtn = $("#cloud-logout-btn");
+  const note = $("#storage-mode-note");
+  if (!cloudMode || !cloudUser) {
+    box.hidden = true;
+    logoutBtn.hidden = true;
+    note.textContent = "Personalise Memories SF. Photos and stories are stored privately in this browser’s IndexedDB.";
+    return;
+  }
+  box.hidden = false;
+  logoutBtn.hidden = false;
+  note.textContent = "Private two-account cloud vault active. Photos and stories sync securely between Sajid and Flaka.";
+  $("#cloud-user-label").textContent = `Signed in as ${cloudUser.displayName}`;
+  $("#cloud-sync-status").textContent = lastSyncedAt
+    ? `Synced · ${cloudPasskeyCount ? `${cloudPasskeyCount} Passkey` : "Session active"}`
+    : "Connected to private vault";
+  const partnerName = cloudUser.id === "sajid" ? "Flaka" : "Sajid";
+  $("#create-partner-invite-btn").innerHTML = `${icon("link")} Invite ${partnerName} (or new phone)`;
+
+  const localOnly = state.memories.filter((m) => !m.sample && !m.updatedAt);
+  const uploadBtn = $("#upload-local-btn");
+  uploadBtn.hidden = localOnly.length === 0;
+  if (localOnly.length) {
+    uploadBtn.textContent = `Upload ${countLabel(localOnly.length)} from this browser`;
+  }
+}
+
+async function syncWithCloud(full = false) {
+  if (!cloudMode || !cloudUser || syncInFlight) return;
+  syncInFlight = true;
+  try {
+    const query = !full && lastSyncedAt ? `?since=${encodeURIComponent(lastSyncedAt)}` : "";
+    const data = await apiFetch(`/api/sync${query}`);
+    lastSyncedAt = data.serverTime;
+
+    await persist((latest) => {
+      const localUnsynced = latest.memories.filter((m) => !m.sample && !m.updatedAt);
+      const map = new Map();
+      if (data.incremental) {
+        for (const m of latest.memories) map.set(m.id, m);
+      } else {
+        for (const m of localUnsynced) map.set(m.id, m);
+      }
+      for (const m of data.memories ?? []) map.set(m.id, m);
+      for (const delId of data.deletedIds ?? []) map.delete(delId);
+
+      // Keep sample memories only if cloud vault is completely empty and user hasn't cleared them
+      const mergedMemories = map.size ? [...map.values()] : latest.memories;
+      return {
+        ...latest,
+        anniversary: data.settings?.anniversary ?? latest.anniversary,
+        coverPhoto: data.settings?.coverPhoto ?? latest.coverPhoto,
+        lockEnabled: data.settings ? data.settings.lockEnabled : latest.lockEnabled,
+        personalised: data.settings ? data.settings.personalised : latest.personalised,
+        author: cloudUser.displayName,
+        memories: mergedMemories
+      };
+    });
+
+    refreshHome();
+    renderTimeline(activeYear);
+    if (selectedMemory && reader.open) {
+      const updated = state.memories.find((m) => m.id === selectedMemory.id);
+      if (updated) {
+        selectedMemory = updated;
+        renderPartnerNote(updated);
+      }
+    }
+    refreshCloudSettingsUI();
+  } catch (err) {
+    if (err.status === 401) {
+      cloudUser = null;
+      showAuthGate();
+    }
+  } finally {
+    syncInFlight = false;
+  }
+}
+
+async function uploadLocalMemoriesToCloud() {
+  if (!cloudMode || !cloudUser || busy) return;
+  const localOnly = state.memories.filter((m) => !m.sample && !m.updatedAt);
+  if (!localOnly.length) return;
+  setBusy(true);
+  try {
+    for (const memory of localOnly) {
+      const nextPhotos = [];
+      for (const ref of memory.photos ?? []) {
+        if (ref.startsWith("idb:") && database) {
+          const rec = await idbGet("photos", ref.slice(4));
+          if (rec?.blob) {
+            const uploaded = await uploadPhotoBlobsToCloud(rec.blob, rec.thumbBlob || rec.blob);
+            nextPhotos.push(uploaded.ref);
+            continue;
+          }
+        }
+        nextPhotos.push(ref);
+      }
+      await cloudUpsertMemory({ ...memory, photos: nextPhotos });
+    }
+    await syncWithCloud(true);
+    notify(`Uploaded ${countLabel(localOnly.length)} to shared vault`);
+  } catch {
+    $("#settings-error").textContent = "Some local memories couldn’t be uploaded. Try again.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function registerPasskey(inviteToken = null) {
+  if (!window.PublicKeyCredential || !navigator.credentials?.create) {
+    throw new Error("Passkeys aren’t supported in this browser. Use ‘Sign in on this device’ instead.");
+  }
+  const { challengeId, options } = await apiFetch("/api/auth/passkey/register/options", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(inviteToken ? { inviteToken } : {})
+  });
+
+  const publicKey = {
+    ...options,
+    challenge: base64UrlToBytesClient(options.challenge),
+    user: { ...options.user, id: base64UrlToBytesClient(options.user.id) },
+    excludeCredentials: (options.excludeCredentials || []).map((c) => ({
+      ...c,
+      id: base64UrlToBytesClient(c.id)
+    }))
+  };
+
+  const credential = await navigator.credentials.create({ publicKey });
+  if (!credential) throw new Error("Passkey setup was cancelled.");
+
+  const resPayload = {
+    id: credential.id,
+    type: credential.type,
+    response: {
+      clientDataJSON: bytesToBase64UrlClient(credential.response.clientDataJSON),
+      attestationObject: bytesToBase64UrlClient(credential.response.attestationObject),
+      publicKey: credential.response.getPublicKey ? bytesToBase64UrlClient(credential.response.getPublicKey()) : null
+    }
+  };
+
+  return apiFetch("/api/auth/passkey/register/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challengeId, credential: resPayload, deviceLabel: navigator.platform || "iPhone" })
+  });
+}
+
+async function loginWithPasskey() {
+  if (!window.PublicKeyCredential || !navigator.credentials?.get) {
+    throw new Error("Passkeys aren’t supported in this browser.");
+  }
+  const { challengeId, options } = await apiFetch("/api/auth/passkey/login/options", { method: "POST" });
+  const publicKey = {
+    ...options,
+    challenge: base64UrlToBytesClient(options.challenge)
+  };
+  const credential = await navigator.credentials.get({ publicKey });
+  if (!credential) throw new Error("Sign-in cancelled.");
+
+  const resPayload = {
+    id: credential.id,
+    type: credential.type,
+    response: {
+      clientDataJSON: bytesToBase64UrlClient(credential.response.clientDataJSON),
+      authenticatorData: bytesToBase64UrlClient(credential.response.authenticatorData),
+      signature: bytesToBase64UrlClient(credential.response.signature)
+    }
+  };
+
+  return apiFetch("/api/auth/passkey/login/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challengeId, credential: resPayload })
+  });
+}
+
+function showAuthGate(inviteInfo = null) {
+  const gate = $("#auth-gate");
+  $("#app-shell").hidden = $("#app-shell").inert = true;
+  $("#entrance").hidden = true;
+  $("#auth-gate-error").textContent = "";
+
+  if (inviteInfo) {
+    $("#auth-gate-title").textContent = `Welcome, ${inviteInfo.displayName}`;
+    $("#auth-gate-subtitle").textContent = "Connect this device to your private Memories SF vault.";
+    $("#passkey-signin-btn").hidden = true;
+    $("#invite-passkey-btn").hidden = false;
+    $("#invite-fallback-btn").hidden = false;
+    $("#auth-gate-note").textContent = "This one-time invite link locks cleanly to your account after setup.";
+  } else {
+    $("#auth-gate-title").textContent = "Memories SF";
+    $("#auth-gate-subtitle").textContent = "Private shared vault for Sajid & Flaka.";
+    $("#passkey-signin-btn").hidden = false;
+    $("#invite-passkey-btn").hidden = true;
+    $("#invite-fallback-btn").hidden = true;
+    $("#auth-gate-note").textContent = "Invite-only access. On a new phone, open a one-time invite link from Settings.";
+  }
+  gate.hidden = false;
+}
+
+async function finishCloudSignIn(user) {
+  cloudUser = user;
+  activeInviteToken = null;
+  if (location.search.includes("invite=")) {
+    history.replaceState({}, "", location.pathname + location.hash);
+  }
+  $("#auth-gate").hidden = true;
+  const me = await apiFetch("/api/auth/me").catch(() => null);
+  if (me?.authenticated) cloudPasskeyCount = me.passkeyCount ?? 0;
+  await syncWithCloud(true);
+  if (isWithinUnlockGrace()) {
+    revealVault(true);
+  } else {
+    setUnlockMode("passcode");
+    refreshEntranceBackdrop();
+    $("#entrance").hidden = false;
+    showCurrentPage(false);
   }
 }
 
@@ -1834,8 +2214,9 @@ systemTheme.addEventListener("change", applyTheme);
 window.addEventListener("hashchange", () => showCurrentPage(true));
 document.addEventListener("visibilitychange", () => {
   syncClock();
-  if (!document.hidden && !$("#app-shell").hidden && state.lockEnabled !== false && !isWithinUnlockGrace()) {
-    lockJournal();
+  if (!document.hidden && !$("#app-shell").hidden) {
+    if (cloudMode && cloudUser) syncWithCloud(false);
+    if (state.lockEnabled !== false && !isWithinUnlockGrace()) lockJournal();
   }
 });
 
@@ -1975,6 +2356,9 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
   const partnerNote = text ? { author: noteAuthor, text } : null;
   setBusy(true);
   try {
+    if (cloudMode && cloudUser) {
+      await cloudSavePartnerNote(selectedMemory.id, partnerNote);
+    }
     await persist((latest) => ({
       ...latest,
       memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote } : entry))
@@ -2050,8 +2434,8 @@ $("#photos").addEventListener("change", async (event) => {
             $("#exif-suggestion").hidden = false;
           }
         }
-        const { ref, hash } = await processPhotoFile(file);
-        if (hash && existingHashes.has(hash)) {
+        const { ref, hash, duplicate } = await processPhotoFile(file);
+        if (duplicate || (hash && existingHashes.has(hash))) {
           notify("Heads up: a matching photo is already in your vault");
         }
         if (hash) existingHashes.add(hash);
@@ -2106,6 +2490,10 @@ form.addEventListener("submit", async (event) => {
   };
   setBusy(true);
   try {
+    if (cloudMode && cloudUser) {
+      const saved = await cloudUpsertMemory(record);
+      record.updatedAt = saved.memory?.updatedAt ?? new Date().toISOString();
+    }
     await persist((latest) => ({
       ...latest,
       memories: [...latest.memories.filter((entry) => entry.id !== record.id), record]
@@ -2120,16 +2508,20 @@ form.addEventListener("submit", async (event) => {
     if (location.hash !== "#memories") location.hash = "#memories";
     notify(record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`);
   } catch {
-    $("#editor-error").textContent = "This browser couldn’t save the memory. Your draft is still here.";
+    $("#editor-error").textContent = "Couldn’t save the memory right now. Your draft is still here.";
   } finally {
     setBusy(false);
   }
 });
 
 $("#delete-memory").addEventListener("click", async () => {
-  if (busy || photoTask || !editingId || !window.confirm("Delete this memory from this browser?")) return;
+  const promptText = cloudMode && cloudUser
+    ? "Delete this memory for both Sajid and Flaka?"
+    : "Delete this memory from this browser?";
+  if (busy || photoTask || !editingId || !window.confirm(promptText)) return;
   setBusy(true);
   try {
+    if (cloudMode && cloudUser) await cloudDeleteMemory(editingId);
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
     editor.close();
     if (reader.open) reader.close();
@@ -2163,6 +2555,121 @@ $("#remove-cover-photo").addEventListener("click", () => {
 
 $("#export-ics").addEventListener("click", exportAnniversaryIcs);
 $("#export-backup").addEventListener("click", exportVaultBackup);
+$("#import-backup-input").addEventListener("change", (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (file) importVaultBackup(file);
+});
+
+$("#sync-now-btn").addEventListener("click", async () => {
+  await syncWithCloud(true);
+  notify("Vault synced");
+});
+
+$("#upload-local-btn").addEventListener("click", uploadLocalMemoriesToCloud);
+
+$("#add-passkey-btn").addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await registerPasskey(null);
+    cloudPasskeyCount += 1;
+    refreshCloudSettingsUI();
+    notify("Face ID / Passkey added to this device");
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Passkey setup failed.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#create-partner-invite-btn").addEventListener("click", async () => {
+  if (!cloudUser || busy) return;
+  const partnerId = cloudUser.id === "sajid" ? "flaka" : "sajid";
+  const partnerName = partnerId === "flaka" ? "Flaka" : "Sajid";
+  setBusy(true);
+  try {
+    const res = await apiFetch("/api/auth/invite/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: partnerId })
+    });
+    $("#invite-result-label").textContent = `One-time invite link for ${partnerName} (valid 7 days):`;
+    $("#invite-link-output").value = res.url;
+    $("#invite-result").hidden = false;
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not create invite link.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#copy-invite-btn").addEventListener("click", async () => {
+  const link = $("#invite-link-output").value;
+  if (!link) return;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "Memories SF Invite", text: "Open this private link to join our Memories SF vault:", url: link });
+      return;
+    } catch {}
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    notify("Invite link copied");
+  } catch {
+    $("#invite-link-output").select();
+    notify("Select and copy the invite link");
+  }
+});
+
+$("#cloud-logout-btn").addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+    cloudUser = null;
+    settings.close();
+    showAuthGate();
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#passkey-signin-btn").addEventListener("click", async () => {
+  $("#auth-gate-error").textContent = "";
+  try {
+    const res = await loginWithPasskey();
+    await finishCloudSignIn(res.user);
+  } catch (err) {
+    $("#auth-gate-error").textContent = err?.message || "Could not sign in with Passkey.";
+  }
+});
+
+$("#invite-passkey-btn").addEventListener("click", async () => {
+  $("#auth-gate-error").textContent = "";
+  try {
+    const res = await registerPasskey(activeInviteToken);
+    await finishCloudSignIn(res.user);
+    notify("Face ID / Passkey ready");
+  } catch (err) {
+    $("#auth-gate-error").textContent = err?.message || "Passkey setup failed — you can use ‘Sign in on this device’ below.";
+  }
+});
+
+$("#invite-fallback-btn").addEventListener("click", async () => {
+  $("#auth-gate-error").textContent = "";
+  try {
+    const res = await apiFetch("/api/auth/invite/claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: activeInviteToken })
+    });
+    await finishCloudSignIn(res.user);
+    notify("Signed in on this device");
+  } catch (err) {
+    $("#auth-gate-error").textContent = err?.message || "Invite link could not be claimed.";
+  }
+});
 
 $("#settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2173,6 +2680,9 @@ $("#settings-form").addEventListener("submit", async (event) => {
     const author = $("#settings-author").value;
     const lockEnabled = $("#settings-lock-enabled").checked;
     const coverPhoto = pendingCoverPhoto === undefined ? state.coverPhoto : pendingCoverPhoto;
+    if (cloudMode && cloudUser) {
+      await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled, personalised: true });
+    }
     await persist((latest) => ({
       ...latest,
       anniversary,
@@ -2186,7 +2696,7 @@ $("#settings-form").addEventListener("submit", async (event) => {
     renderTimeline(activeYear);
     notify("Settings saved");
   } catch {
-    $("#settings-error").textContent = "This browser couldn’t save your settings.";
+    $("#settings-error").textContent = "Couldn’t save your settings right now.";
   } finally {
     setBusy(false);
   }
@@ -2225,6 +2735,47 @@ async function start() {
   refreshHome();
   renderTimeline(CURRENT_YEAR);
   $("#unlock-app").disabled = false;
+
+  // Auto-detect Cloudflare Worker cloud backend
+  try {
+    const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+    if (res.ok && (res.headers.get("Content-Type") || "").includes("application/json")) {
+      const me = await res.json();
+      if (me?.cloud) {
+        cloudMode = true;
+        if (me.authenticated && me.user) {
+          cloudUser = me.user;
+          cloudPasskeyCount = me.passkeyCount ?? 0;
+          await syncWithCloud(true);
+          if (isWithinUnlockGrace()) {
+            revealVault(false);
+          } else {
+            setUnlockMode("passcode");
+            showCurrentPage(false);
+          }
+          return;
+        }
+        const params = new URLSearchParams(location.search);
+        const invite = params.get("invite");
+        if (invite) {
+          try {
+            const info = await apiFetch(`/api/auth/invite?token=${encodeURIComponent(invite)}`);
+            activeInviteToken = invite;
+            showAuthGate(info.user);
+            return;
+          } catch (err) {
+            showAuthGate(null);
+            $("#auth-gate-error").textContent = err?.message || "Invite link expired or already used.";
+            return;
+          }
+        }
+        showAuthGate(null);
+        return;
+      }
+    }
+  } catch {
+    // Running locally without Worker API — stay in local IndexedDB mode
+  }
 
   if (isWithinUnlockGrace()) {
     revealVault(false);

@@ -17,6 +17,22 @@
   <script src="app.js" defer></script>
 </head>
 <body>
+  <section class="entrance" id="auth-gate" aria-labelledby="auth-gate-title" hidden>
+    <div id="auth-backdrop" class="entrance-backdrop" aria-hidden="true"></div>
+    <div class="entrance-card">
+      <span class="entrance-mark" data-icon="brand"></span>
+      <h1 id="auth-gate-title">Memories SF</h1>
+      <p id="auth-gate-subtitle">Private shared vault for Sajid &amp; Flaka.</p>
+      <div id="auth-gate-actions" class="auth-actions">
+        <button type="button" id="passkey-signin-btn" class="primary"><span data-icon="key"></span> Sign in with Face ID / Passkey</button>
+        <button type="button" id="invite-passkey-btn" class="primary" hidden><span data-icon="key"></span> Set up Face ID / Passkey</button>
+        <button type="button" id="invite-fallback-btn" class="subtle" hidden>Sign in on this device</button>
+      </div>
+      <p id="auth-gate-error" class="inline-error" role="alert"></p>
+      <p id="auth-gate-note" class="settings-note">Invite-only access. On a new phone, open a one-time invite link from Settings.</p>
+    </div>
+  </section>
+
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
     <div id="entrance-backdrop" class="entrance-backdrop" aria-hidden="true"></div>
     <form id="entrance-form" class="entrance-card">
@@ -288,7 +304,27 @@
     <form id="settings-form" class="sheet-inner">
       <header class="sheet-head"><h2 id="settings-heading">Vault settings</h2><button type="button" data-close class="icon-button" aria-label="Close settings" data-icon="close"></button></header>
       <div class="form-body">
-        <p class="settings-note">Personalise Memories SF. Photos and stories are stored privately in this browser’s IndexedDB.</p>
+        <p id="storage-mode-note" class="settings-note">Personalise Memories SF. Photos and stories are stored privately in this browser’s IndexedDB.</p>
+
+        <section id="cloud-account-box" class="cloud-box" hidden>
+          <div class="cloud-box-head">
+            <div>
+              <strong id="cloud-user-label">Signed in</strong>
+              <small id="cloud-sync-status">Synced across both phones</small>
+            </div>
+            <button type="button" id="sync-now-btn" class="subtle">Sync now</button>
+          </div>
+          <div class="cloud-box-actions">
+            <button type="button" id="add-passkey-btn" class="subtle"><span data-icon="key"></span> Add Face ID / Passkey</button>
+            <button type="button" id="create-partner-invite-btn" class="subtle"><span data-icon="link"></span> Invite partner / new phone</button>
+            <button type="button" id="upload-local-btn" class="subtle" hidden>Upload local memories to cloud</button>
+          </div>
+          <div id="invite-result" class="invite-result" hidden>
+            <small id="invite-result-label">One-time invite link (valid 7 days):</small>
+            <input id="invite-link-output" type="text" readonly>
+            <button type="button" id="copy-invite-btn" class="primary">Copy / Share link</button>
+          </div>
+        </section>
 
         <div class="cover-setting">
           <div id="cover-preview" class="cover-preview"></div>
@@ -313,10 +349,12 @@
         <div class="settings-utilities">
           <button type="button" id="export-ics" class="subtle"><span data-icon="calendar"></span> Add yearly reminder to Apple Calendar</button>
           <button type="button" id="export-backup" class="subtle"><span data-icon="download"></span> Download vault backup (.json)</button>
+          <label class="subtle cover-upload restore-upload"><span data-icon="upload"></span> Restore from backup (.json)<input id="import-backup-input" type="file" accept="application/json,.json"></label>
         </div>
 
         <div class="settings-links">
           <button type="button" class="text-button" data-action="lock">Lock vault now</button>
+          <button type="button" id="cloud-logout-btn" class="text-button" hidden>Sign out</button>
           <button id="clear-samples" class="text-button danger" type="button">Remove fictional samples</button>
         </div>
         <p class="inline-error" id="settings-error" role="alert"></p>

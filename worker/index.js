@@ -1,0 +1,928 @@
+/**
+ * Memories SF — Private Two-Account Cloudflare Worker
+ * Serves Static Assets (public/) + authenticated /api/* backed by D1 + private R2.
+ * Zero external dependencies — pure Web Crypto (ES256 Passkeys / WebAuthn + SHA-256 sessions).
+ */
+
+const SESSION_COOKIE = "memories_sf_session";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const MAX_JSON_BYTES = 256 * 1024;
+const MAX_FULL_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_THUMB_PHOTO_BYTES = 1 * 1024 * 1024;
+const VALID_USERS = new Set(["sajid", "flaka"]);
+
+/* ------------------------------------------------------------------
+   Encoding, Crypto & Cookie Helpers
+------------------------------------------------------------------ */
+
+function bytesToBase64Url(bytes) {
+  let binary = "";
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) binary += String.fromCharCode(arr[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(input) {
+  const padded = String(input).replace(/-/g, "+").replace(/_/g, "/") + "==".slice((2 - String(input).length * 3) & 3);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function randomBase64Url(length = 32) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+async function sha256Bytes(data) {
+  const buf = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+}
+
+async function sha256Hex(data) {
+  const bytes = await sha256Bytes(data);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function equalBytes(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...extraHeaders
+    }
+  });
+}
+
+function parseCookies(request) {
+  const raw = request.headers.get("Cookie") || "";
+  const out = {};
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function sessionCookieHeader(token, url, maxAge = SESSION_TTL_SECONDS) {
+  const isLocalHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAge}`
+  ];
+  if (!isLocalHttp) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function checkSameOrigin(request, url) {
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return false;
+  const referer = request.headers.get("Referer");
+  if (!origin && referer) {
+    try {
+      if (new URL(referer).origin !== url.origin) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readJsonBody(request) {
+  const contentLength = Number(request.headers.get("Content-Length") || "0");
+  if (contentLength > MAX_JSON_BYTES) throw new ResponseError(413, "Request payload too large");
+  const text = await request.text();
+  if (text.length > MAX_JSON_BYTES) throw new ResponseError(413, "Request payload too large");
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ResponseError(400, "Invalid JSON payload");
+  }
+}
+
+class ResponseError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Minimal CBOR Decoder + WebAuthn ES256 (P-256) Verifier
+------------------------------------------------------------------ */
+
+function decodeCbor(bytes) {
+  let offset = 0;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  function readUint(additional) {
+    if (additional < 24) return additional;
+    if (additional === 24) return bytes[offset++];
+    if (additional === 25) {
+      const val = view.getUint16(offset, false);
+      offset += 2;
+      return val;
+    }
+    if (additional === 26) {
+      const val = view.getUint32(offset, false);
+      offset += 4;
+      return val;
+    }
+    throw new Error("Unsupported CBOR integer width");
+  }
+
+  function readValue() {
+    if (offset >= bytes.length) throw new Error("Unexpected end of CBOR");
+    const initial = bytes[offset++];
+    const major = initial >> 5;
+    const additional = initial & 31;
+
+    if (major === 0) return readUint(additional);
+    if (major === 1) return -1 - readUint(additional);
+    if (major === 2) {
+      const len = readUint(additional);
+      const out = bytes.slice(offset, offset + len);
+      offset += len;
+      return out;
+    }
+    if (major === 3) {
+      const len = readUint(additional);
+      const out = new TextDecoder().decode(bytes.slice(offset, offset + len));
+      offset += len;
+      return out;
+    }
+    if (major === 4) {
+      const len = readUint(additional);
+      const arr = [];
+      for (let i = 0; i < len; i++) arr.push(readValue());
+      return arr;
+    }
+    if (major === 5) {
+      const len = readUint(additional);
+      const map = new Map();
+      for (let i = 0; i < len; i++) {
+        const k = readValue();
+        map.set(k, readValue());
+      }
+      return map;
+    }
+    if (major === 7) {
+      if (additional === 20) return false;
+      if (additional === 21) return true;
+      if (additional === 22) return null;
+    }
+    throw new Error(`Unsupported CBOR major type ${major}`);
+  }
+
+  return readValue();
+}
+
+function parseAuthenticatorData(authData) {
+  if (authData.length < 37) throw new ResponseError(400, "Invalid authenticatorData");
+  const rpIdHash = authData.slice(0, 32);
+  const flags = authData[32];
+  const view = new DataView(authData.buffer, authData.byteOffset, authData.byteLength);
+  const signCount = view.getUint32(33, false);
+  const userPresent = Boolean(flags & 0x01);
+  const userVerified = Boolean(flags & 0x04);
+  const hasAttestedData = Boolean(flags & 0x40);
+
+  let credentialId = null;
+  let coseKey = null;
+
+  if (hasAttestedData) {
+    if (authData.length < 55) throw new ResponseError(400, "Truncated attested credential data");
+    const credIdLen = view.getUint16(53, false);
+    const credEnd = 55 + credIdLen;
+    if (authData.length <= credEnd) throw new ResponseError(400, "Truncated credential ID");
+    credentialId = authData.slice(55, credEnd);
+    coseKey = decodeCbor(authData.slice(credEnd));
+  }
+
+  return { rpIdHash, flags, signCount, userPresent, userVerified, credentialId, coseKey };
+}
+
+async function extractP256JwkFromRegistration(response) {
+  let authDataBytes = null;
+  let jwk = null;
+
+  if (response.attestationObject) {
+    const att = decodeCbor(base64UrlToBytes(response.attestationObject));
+    authDataBytes = att.get("authData");
+    const parsed = parseAuthenticatorData(authDataBytes);
+    if (parsed.coseKey instanceof Map) {
+      const kty = parsed.coseKey.get(1);
+      const alg = parsed.coseKey.get(3);
+      const crv = parsed.coseKey.get(-1);
+      const x = parsed.coseKey.get(-2);
+      const y = parsed.coseKey.get(-3);
+      if (kty === 2 && alg === -7 && crv === 1 && x instanceof Uint8Array && y instanceof Uint8Array) {
+        jwk = { kty: "EC", crv: "P-256", x: bytesToBase64Url(x), y: bytesToBase64Url(y), ext: true };
+      }
+    }
+    if (!jwk && response.publicKey) {
+      const key = await crypto.subtle.importKey(
+        "spki",
+        base64UrlToBytes(response.publicKey),
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["verify"]
+      );
+      jwk = await crypto.subtle.exportKey("jwk", key);
+    }
+    return { authDataBytes, parsed, jwk };
+  }
+
+  throw new ResponseError(400, "Missing attestationObject");
+}
+
+function derEcdsaToRaw(der) {
+  // Converts ASN.1 DER ECDSA signature into 64-byte IEEE P1363 (r || s) for P-256
+  if (der.length === 64) return der;
+  if (der[0] !== 0x30) throw new ResponseError(400, "Invalid DER signature");
+  let offset = 2;
+  if (der[1] & 0x80) offset = 2 + (der[1] & 0x7f);
+
+  const readInt32 = () => {
+    if (der[offset++] !== 0x02) throw new ResponseError(400, "Invalid DER integer");
+    const len = der[offset++];
+    let slice = der.slice(offset, offset + len);
+    offset += len;
+    while (slice.length > 32 && slice[0] === 0) slice = slice.slice(1);
+    if (slice.length > 32) throw new ResponseError(400, "ECDSA scalar too large");
+    const padded = new Uint8Array(32);
+    padded.set(slice, 32 - slice.length);
+    return padded;
+  };
+
+  const r = readInt32();
+  const s = readInt32();
+  const raw = new Uint8Array(64);
+  raw.set(r, 0);
+  raw.set(s, 32);
+  return raw;
+}
+
+/* ------------------------------------------------------------------
+   Auth & Session Management
+------------------------------------------------------------------ */
+
+async function createSession(env, userId, url) {
+  const token = randomBase64Url(32);
+  const tokenHash = await sha256Hex(token);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const nowIso = now.toISOString();
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, user_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(tokenHash, userId, expiresAt, nowIso, nowIso).run();
+  return sessionCookieHeader(token, url, SESSION_TTL_SECONDS);
+}
+
+async function authenticateRequest(request, env) {
+  const cookies = parseCookies(request);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    `SELECT s.token_hash, s.user_id, s.expires_at, u.display_name
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ?`
+  ).bind(tokenHash).first();
+
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+  return {
+    tokenHash: row.token_hash,
+    id: row.user_id,
+    displayName: row.display_name
+  };
+}
+
+async function requireAuth(request, env) {
+  const user = await authenticateRequest(request, env);
+  if (!user) throw new ResponseError(401, "Sign in required");
+  return user;
+}
+
+async function consumeChallenge(env, challengeId, expectedKind) {
+  const row = await env.DB.prepare(
+    "SELECT id, challenge, user_id, kind, invite_hash, expires_at FROM webauthn_challenges WHERE id = ?"
+  ).bind(challengeId).first();
+  if (!row) throw new ResponseError(400, "Challenge expired or invalid");
+  await env.DB.prepare("DELETE FROM webauthn_challenges WHERE id = ?").bind(challengeId).run();
+  if (row.kind !== expectedKind || new Date(row.expires_at).getTime() <= Date.now()) {
+    throw new ResponseError(400, "Challenge expired or invalid");
+  }
+  return row;
+}
+
+async function verifyInviteToken(env, token) {
+  if (!token || typeof token !== "string") throw new ResponseError(400, "Missing invite token");
+  const tokenHash = await sha256Hex(token.trim());
+  const row = await env.DB.prepare(
+    `SELECT t.token_hash, t.user_id, t.expires_at, t.claimed_at, u.display_name
+     FROM invite_tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ?`
+  ).bind(tokenHash).first();
+  if (!row || row.claimed_at || new Date(row.expires_at).getTime() <= Date.now()) {
+    throw new ResponseError(400, "This invite link has expired or already been used");
+  }
+  return row;
+}
+
+/* ------------------------------------------------------------------
+   Memory & Settings Serializers
+------------------------------------------------------------------ */
+
+function serializeMemoryRow(row) {
+  let photos = [];
+  try { photos = JSON.parse(row.photos_json || "[]"); } catch {}
+  const date = row.date_mode === "day"
+    ? { mode: "day", value: row.date_value }
+    : row.date_mode === "month"
+      ? { mode: "month", year: row.date_year, month: row.date_month }
+      : row.date_mode === "season"
+        ? { mode: "season", year: row.date_year, season: row.date_season }
+        : { mode: "year", year: row.date_year };
+
+  const place = row.place_name
+    ? (Number.isFinite(row.place_lat) && Number.isFinite(row.place_lng)
+        ? { name: row.place_name, lat: row.place_lat, lng: row.place_lng }
+        : { name: row.place_name })
+    : null;
+
+  const partnerNote = row.partner_note_text
+    ? { author: row.partner_note_author || "Flaka", text: row.partner_note_text }
+    : null;
+
+  return {
+    id: row.id,
+    title: row.title,
+    story: row.story,
+    date,
+    author: row.author,
+    photos,
+    place,
+    milestone: Boolean(row.milestone),
+    partnerNote,
+    sample: false,
+    updatedAt: row.updated_at
+  };
+}
+
+function validateMemoryPayload(body, id) {
+  const title = String(body.title ?? "").trim().slice(0, 100);
+  if (!title) throw new ResponseError(400, "Title is required");
+  const story = String(body.story ?? "").trim().slice(0, 3000);
+  const date = body.date || {};
+  const mode = ["day", "month", "season", "year"].includes(date.mode) ? date.mode : "year";
+
+  let dateValue = null;
+  let dateYear = Number(date.year);
+  let dateMonth = null;
+  let dateSeason = null;
+
+  if (mode === "day") {
+    const raw = String(date.value || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw new ResponseError(400, "Invalid date value");
+    dateValue = raw;
+    dateYear = Number(raw.slice(0, 4));
+    dateMonth = Number(raw.slice(5, 7));
+  } else if (mode === "month") {
+    dateMonth = Math.max(1, Math.min(12, Number(date.month) || 1));
+  } else if (mode === "season") {
+    dateSeason = ["Spring", "Summer", "Autumn", "Winter"].includes(date.season) ? date.season : "Summer";
+  }
+  if (!Number.isInteger(dateYear) || dateYear < 1950 || dateYear > 2100) {
+    throw new ResponseError(400, "Invalid year");
+  }
+
+  const author = ["Sajid", "Flaka", "Sajid & Flaka"].includes(body.author) ? body.author : "Sajid";
+  const photos = Array.isArray(body.photos)
+    ? body.photos.filter((p) => typeof p === "string" && p.length < 160).slice(0, 6)
+    : [];
+
+  const placeName = body.place?.name ? String(body.place.name).trim().slice(0, 100) : null;
+  const placeLat = Number.isFinite(body.place?.lat) ? Number(body.place.lat) : null;
+  const placeLng = Number.isFinite(body.place?.lng) ? Number(body.place.lng) : null;
+  const milestone = body.milestone ? 1 : 0;
+  const partnerNoteAuthor = body.partnerNote?.text
+    ? (["Sajid", "Flaka"].includes(body.partnerNote.author) ? body.partnerNote.author : "Flaka")
+    : null;
+  const partnerNoteText = body.partnerNote?.text ? String(body.partnerNote.text).trim().slice(0, 1000) : null;
+
+  return {
+    id,
+    title,
+    story,
+    date_mode: mode,
+    date_value: dateValue,
+    date_year: dateYear,
+    date_month: dateMonth,
+    date_season: dateSeason,
+    author,
+    place_name: placeName,
+    place_lat: placeLat,
+    place_lng: placeLng,
+    milestone,
+    partner_note_author: partnerNoteAuthor,
+    partner_note_text: partnerNoteText,
+    photos_json: JSON.stringify(photos)
+  };
+}
+
+/* ------------------------------------------------------------------
+   API Router
+------------------------------------------------------------------ */
+
+async function handleApi(request, env, url) {
+  const path = url.pathname;
+  const method = request.method;
+
+  if (method !== "GET" && method !== "HEAD" && !checkSameOrigin(request, url)) {
+    return json({ error: "Cross-origin request rejected" }, 403);
+  }
+
+  // GET /api/auth/me
+  if (method === "GET" && path === "/api/auth/me") {
+    const user = await authenticateRequest(request, env);
+    if (!user) {
+      const countRow = await env.DB.prepare("SELECT COUNT(*) AS count FROM passkeys").first();
+      return json({
+        cloud: true,
+        authenticated: false,
+        hasPasskeys: (countRow?.count ?? 0) > 0
+      });
+    }
+    const pkCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM passkeys WHERE user_id = ?").bind(user.id).first();
+    const allPasskeys = await env.DB.prepare(
+      "SELECT u.id, u.display_name, COUNT(p.credential_id) AS passkey_count FROM users u LEFT JOIN passkeys p ON p.user_id = u.id GROUP BY u.id ORDER BY u.id"
+    ).all();
+    return json({
+      cloud: true,
+      authenticated: true,
+      user: { id: user.id, displayName: user.displayName },
+      passkeyCount: pkCount?.count ?? 0,
+      members: (allPasskeys.results ?? []).map((r) => ({
+        id: r.id,
+        displayName: r.display_name,
+        hasPasskey: r.passkey_count > 0
+      }))
+    });
+  }
+
+  // GET /api/auth/invite?token=...
+  if (method === "GET" && path === "/api/auth/invite") {
+    const row = await verifyInviteToken(env, url.searchParams.get("token"));
+    return json({ valid: true, user: { id: row.user_id, displayName: row.display_name } });
+  }
+
+  // POST /api/auth/invite/claim (fallback sign-in for devices without WebAuthn)
+  if (method === "POST" && path === "/api/auth/invite/claim") {
+    const body = await readJsonBody(request);
+    const row = await verifyInviteToken(env, body.token);
+    const now = new Date().toISOString();
+    const res = await env.DB.prepare(
+      "UPDATE invite_tokens SET claimed_at = ? WHERE token_hash = ? AND claimed_at IS NULL"
+    ).bind(now, row.token_hash).run();
+    if (!res.meta?.changes) throw new ResponseError(400, "Invite already claimed");
+    const cookie = await createSession(env, row.user_id, url);
+    console.log(JSON.stringify({ event: "invite_claimed", userId: row.user_id, passkey: false }));
+    return json({ ok: true, user: { id: row.user_id, displayName: row.display_name } }, 200, { "Set-Cookie": cookie });
+  }
+
+  // POST /api/auth/invite/create (authenticated member creates a 1-time link for partner or new device)
+  if (method === "POST" && path === "/api/auth/invite/create") {
+    const actor = await requireAuth(request, env);
+    const body = await readJsonBody(request);
+    const targetUserId = String(body.userId || "").toLowerCase();
+    if (!VALID_USERS.has(targetUserId)) throw new ResponseError(400, "Choose sajid or flaka");
+    const token = randomBase64Url(24);
+    const tokenHash = await sha256Hex(token);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + INVITE_TTL_MS).toISOString();
+    await env.DB.prepare(
+      "INSERT INTO invite_tokens (token_hash, user_id, created_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(tokenHash, targetUserId, actor.id, expiresAt, now.toISOString()).run();
+    const inviteUrl = `${url.origin}/?invite=${encodeURIComponent(token)}`;
+    console.log(JSON.stringify({ event: "invite_created", by: actor.id, forUser: targetUserId }));
+    return json({ ok: true, userId: targetUserId, url: inviteUrl, expiresAt });
+  }
+
+  // POST /api/auth/passkey/register/options
+  if (method === "POST" && path === "/api/auth/passkey/register/options") {
+    const body = await readJsonBody(request);
+    let user = await authenticateRequest(request, env);
+    let inviteHash = null;
+    if (!user) {
+      const invite = await verifyInviteToken(env, body.inviteToken);
+      user = { id: invite.user_id, displayName: invite.display_name };
+      inviteHash = invite.token_hash;
+    }
+
+    const existing = await env.DB.prepare("SELECT credential_id FROM passkeys WHERE user_id = ?").bind(user.id).all();
+    const challengeId = randomBase64Url(16);
+    const challenge = randomBase64Url(32);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MS).toISOString();
+
+    await env.DB.prepare(
+      "INSERT INTO webauthn_challenges (id, challenge, user_id, kind, invite_hash, expires_at, created_at) VALUES (?, ?, ?, 'register', ?, ?, ?)"
+    ).bind(challengeId, challenge, user.id, inviteHash, expiresAt, now.toISOString()).run();
+
+    return json({
+      challengeId,
+      options: {
+        challenge,
+        rp: { name: "Memories SF", id: url.hostname },
+        user: {
+          id: bytesToBase64Url(new TextEncoder().encode(`memories-sf:${user.id}`)),
+          name: `${user.id}@memories-sf`,
+          displayName: user.displayName
+        },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        timeout: 60000,
+        attestation: "none",
+        authenticatorSelection: {
+          residentKey: "required",
+          requireResidentKey: true,
+          userVerification: "required"
+        },
+        excludeCredentials: (existing.results ?? []).map((r) => ({ id: r.credential_id, type: "public-key" }))
+      }
+    });
+  }
+
+  // POST /api/auth/passkey/register/verify
+  if (method === "POST" && path === "/api/auth/passkey/register/verify") {
+    const body = await readJsonBody(request);
+    const ch = await consumeChallenge(env, body.challengeId, "register");
+    const cred = body.credential;
+    if (!cred?.id || !cred?.response?.clientDataJSON) throw new ResponseError(400, "Invalid passkey credential");
+
+    const clientData = JSON.parse(new TextDecoder().decode(base64UrlToBytes(cred.response.clientDataJSON)));
+    if (clientData.type !== "webauthn.create" || clientData.challenge !== ch.challenge || clientData.origin !== url.origin) {
+      throw new ResponseError(400, "Passkey registration check failed");
+    }
+
+    const { parsed, jwk } = await extractP256JwkFromRegistration(cred.response);
+    const expectedRpHash = await sha256Bytes(url.hostname);
+    if (!equalBytes(parsed.rpIdHash, expectedRpHash) || !parsed.userPresent) {
+      throw new ResponseError(400, "Passkey RP ID verification failed");
+    }
+    if (!jwk) throw new ResponseError(400, "Unsupported passkey algorithm (ES256 P-256 required)");
+
+    const now = new Date().toISOString();
+    if (ch.invite_hash) {
+      const claim = await env.DB.prepare(
+        "UPDATE invite_tokens SET claimed_at = ? WHERE token_hash = ? AND claimed_at IS NULL"
+      ).bind(now, ch.invite_hash).run();
+      if (!claim.meta?.changes) throw new ResponseError(400, "Invite already claimed");
+    } else {
+      const signedIn = await requireAuth(request, env);
+      if (signedIn.id !== ch.user_id) throw new ResponseError(403, "Account mismatch");
+    }
+
+    const deviceLabel = String(body.deviceLabel || "iPhone / Device").slice(0, 60);
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO passkeys (credential_id, user_id, public_key_jwk, counter, device_label, created_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(cred.id, ch.user_id, JSON.stringify(jwk), parsed.signCount, deviceLabel, now, now).run();
+
+    const userRow = await env.DB.prepare("SELECT id, display_name FROM users WHERE id = ?").bind(ch.user_id).first();
+    const cookie = await createSession(env, ch.user_id, url);
+    console.log(JSON.stringify({ event: "passkey_registered", userId: ch.user_id }));
+    return json({ ok: true, user: { id: userRow.id, displayName: userRow.display_name } }, 200, { "Set-Cookie": cookie });
+  }
+
+  // POST /api/auth/passkey/login/options
+  if (method === "POST" && path === "/api/auth/passkey/login/options") {
+    const challengeId = randomBase64Url(16);
+    const challenge = randomBase64Url(32);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MS).toISOString();
+    await env.DB.prepare(
+      "INSERT INTO webauthn_challenges (id, challenge, user_id, kind, expires_at, created_at) VALUES (?, ?, NULL, 'authenticate', ?, ?)"
+    ).bind(challengeId, challenge, expiresAt, now.toISOString()).run();
+
+    return json({
+      challengeId,
+      options: {
+        challenge,
+        rpId: url.hostname,
+        timeout: 60000,
+        userVerification: "required"
+      }
+    });
+  }
+
+  // POST /api/auth/passkey/login/verify
+  if (method === "POST" && path === "/api/auth/passkey/login/verify") {
+    const body = await readJsonBody(request);
+    const ch = await consumeChallenge(env, body.challengeId, "authenticate");
+    const cred = body.credential;
+    if (!cred?.id || !cred?.response?.clientDataJSON || !cred?.response?.authenticatorData || !cred?.response?.signature) {
+      throw new ResponseError(400, "Invalid passkey assertion");
+    }
+
+    const pk = await env.DB.prepare(
+      `SELECT p.credential_id, p.user_id, p.public_key_jwk, p.counter, u.display_name
+       FROM passkeys p
+       JOIN users u ON u.id = p.user_id
+       WHERE p.credential_id = ?`
+    ).bind(cred.id).first();
+    if (!pk) throw new ResponseError(401, "Passkey not recognised");
+
+    const clientDataBytes = base64UrlToBytes(cred.response.clientDataJSON);
+    const clientData = JSON.parse(new TextDecoder().decode(clientDataBytes));
+    if (clientData.type !== "webauthn.get" || clientData.challenge !== ch.challenge || clientData.origin !== url.origin) {
+      throw new ResponseError(401, "Passkey challenge mismatch");
+    }
+
+    const authDataBytes = base64UrlToBytes(cred.response.authenticatorData);
+    const parsed = parseAuthenticatorData(authDataBytes);
+    const expectedRpHash = await sha256Bytes(url.hostname);
+    if (!equalBytes(parsed.rpIdHash, expectedRpHash) || !parsed.userPresent) {
+      throw new ResponseError(401, "Passkey RP verification failed");
+    }
+    if (parsed.signCount > 0 && pk.counter > 0 && parsed.signCount <= pk.counter) {
+      throw new ResponseError(401, "Passkey counter check failed");
+    }
+
+    const clientDataHash = await sha256Bytes(clientDataBytes);
+    const signedPayload = new Uint8Array(authDataBytes.length + clientDataHash.length);
+    signedPayload.set(authDataBytes, 0);
+    signedPayload.set(clientDataHash, authDataBytes.length);
+
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      JSON.parse(pk.public_key_jwk),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"]
+    );
+    const rawSig = derEcdsaToRaw(base64UrlToBytes(cred.response.signature));
+    const valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, rawSig, signedPayload);
+    if (!valid) throw new ResponseError(401, "Passkey signature invalid");
+
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?")
+      .bind(parsed.signCount, now, pk.credential_id).run();
+
+    const cookie = await createSession(env, pk.user_id, url);
+    console.log(JSON.stringify({ event: "passkey_login", userId: pk.user_id }));
+    return json({ ok: true, user: { id: pk.user_id, displayName: pk.display_name } }, 200, { "Set-Cookie": cookie });
+  }
+
+  // POST /api/auth/logout
+  if (method === "POST" && path === "/api/auth/logout") {
+    const user = await authenticateRequest(request, env);
+    if (user) {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(user.tokenHash).run();
+    }
+    return json({ ok: true }, 200, { "Set-Cookie": sessionCookieHeader("", url, 0) });
+  }
+
+  /* ------------------------------------------------------------------
+     Authenticated Vault & Private Photo Routes
+  ------------------------------------------------------------------ */
+
+  const user = await requireAuth(request, env);
+
+  // GET /api/sync?since=...
+  if (method === "GET" && path === "/api/sync") {
+    const since = url.searchParams.get("since");
+    const serverTime = new Date().toISOString();
+    const settingsRow = await env.DB.prepare(
+      "SELECT anniversary, cover_photo_id, lock_enabled, personalised, updated_at FROM vault_settings WHERE id = 1"
+    ).first();
+
+    let rows;
+    if (since) {
+      const res = await env.DB.prepare("SELECT * FROM memories WHERE updated_at > ? ORDER BY updated_at ASC").bind(since).all();
+      rows = res.results ?? [];
+    } else {
+      const res = await env.DB.prepare("SELECT * FROM memories WHERE deleted_at IS NULL").all();
+      rows = res.results ?? [];
+    }
+
+    const memories = [];
+    const deletedIds = [];
+    for (const row of rows) {
+      if (row.deleted_at) deletedIds.push(row.id);
+      else memories.push(serializeMemoryRow(row));
+    }
+
+    return json({
+      serverTime,
+      incremental: Boolean(since),
+      user: { id: user.id, displayName: user.displayName },
+      settings: settingsRow
+        ? {
+            anniversary: settingsRow.anniversary,
+            coverPhoto: settingsRow.cover_photo_id,
+            lockEnabled: Boolean(settingsRow.lock_enabled),
+            personalised: Boolean(settingsRow.personalised),
+            updatedAt: settingsRow.updated_at
+          }
+        : null,
+      memories,
+      deletedIds
+    });
+  }
+
+  // PUT /api/memories/:id
+  const memoryMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})$/);
+  if (memoryMatch && method === "PUT") {
+    const id = memoryMatch[1];
+    const body = await readJsonBody(request);
+    const data = validateMemoryPayload(body, id);
+    const now = new Date().toISOString();
+
+    await env.DB.prepare(
+      `INSERT INTO memories (
+         id, title, story, date_mode, date_value, date_year, date_month, date_season,
+         author, place_name, place_lat, place_lng, milestone,
+         partner_note_author, partner_note_text, photos_json, deleted_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         story = excluded.story,
+         date_mode = excluded.date_mode,
+         date_value = excluded.date_value,
+         date_year = excluded.date_year,
+         date_month = excluded.date_month,
+         date_season = excluded.date_season,
+         author = excluded.author,
+         place_name = excluded.place_name,
+         place_lat = excluded.place_lat,
+         place_lng = excluded.place_lng,
+         milestone = excluded.milestone,
+         partner_note_author = COALESCE(excluded.partner_note_author, memories.partner_note_author),
+         partner_note_text = COALESCE(excluded.partner_note_text, memories.partner_note_text),
+         photos_json = excluded.photos_json,
+         deleted_at = NULL,
+         updated_at = excluded.updated_at`
+    ).bind(
+      data.id, data.title, data.story, data.date_mode, data.date_value, data.date_year,
+      data.date_month, data.date_season, data.author, data.place_name, data.place_lat,
+      data.place_lng, data.milestone, data.partner_note_author, data.partner_note_text,
+      data.photos_json, now, now
+    ).run();
+
+    const saved = await env.DB.prepare("SELECT * FROM memories WHERE id = ?").bind(id).first();
+    return json({ ok: true, memory: serializeMemoryRow(saved) });
+  }
+
+  // DELETE /api/memories/:id
+  if (memoryMatch && method === "DELETE") {
+    const id = memoryMatch[1];
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE memories SET deleted_at = ?, updated_at = ? WHERE id = ?").bind(now, now, id).run();
+    return json({ ok: true, id, deletedAt: now });
+  }
+
+  // PATCH /api/memories/:id/partner-note
+  const noteMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})\/partner-note$/);
+  if (noteMatch && method === "PATCH") {
+    const id = noteMatch[1];
+    const body = await readJsonBody(request);
+    const text = body.text ? String(body.text).trim().slice(0, 1000) : null;
+    const author = text ? (["Sajid", "Flaka"].includes(body.author) ? body.author : user.displayName) : null;
+    const now = new Date().toISOString();
+    const res = await env.DB.prepare(
+      "UPDATE memories SET partner_note_author = ?, partner_note_text = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
+    ).bind(author, text, now, id).run();
+    if (!res.meta?.changes) throw new ResponseError(404, "Memory not found");
+    return json({ ok: true, id, partnerNote: text ? { author, text } : null, updatedAt: now });
+  }
+
+  // PUT /api/settings
+  if (method === "PUT" && path === "/api/settings") {
+    const body = await readJsonBody(request);
+    const anniversary = String(body.anniversary || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(anniversary)) throw new ResponseError(400, "Invalid anniversary date");
+    const coverPhoto = body.coverPhoto ? String(body.coverPhoto).slice(0, 160) : null;
+    const lockEnabled = body.lockEnabled === false ? 0 : 1;
+    const personalised = body.personalised ? 1 : 0;
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "UPDATE vault_settings SET anniversary = ?, cover_photo_id = ?, lock_enabled = ?, personalised = ?, updated_at = ? WHERE id = 1"
+    ).bind(anniversary, coverPhoto, lockEnabled, personalised, now).run();
+    return json({ ok: true, updatedAt: now });
+  }
+
+  // POST /api/photos (multipart upload of full + thumb blobs to private R2)
+  if (method === "POST" && path === "/api/photos") {
+    const formData = await request.formData();
+    const fullFile = formData.get("full");
+    const thumbFile = formData.get("thumb");
+    if (!(fullFile instanceof File)) throw new ResponseError(400, "Missing full photo");
+    if (fullFile.size > MAX_FULL_PHOTO_BYTES) throw new ResponseError(413, "Photo exceeds 5 MB limit");
+    const thumbBlob = thumbFile instanceof File ? thumbFile : fullFile;
+    if (thumbBlob.size > MAX_THUMB_PHOTO_BYTES && thumbFile instanceof File) {
+      throw new ResponseError(413, "Thumbnail exceeds 1 MB limit");
+    }
+
+    const fullBytes = new Uint8Array(await fullFile.arrayBuffer());
+    const sha256 = await sha256Hex(fullBytes);
+    const existing = await env.DB.prepare("SELECT id FROM photos WHERE sha256 = ?").bind(sha256).first();
+    if (existing) {
+      return json({ ok: true, id: existing.id, ref: `cloud:${existing.id}`, duplicate: true });
+    }
+
+    const id = `ph_${randomBase64Url(12)}`;
+    const fullKey = `full/${id}.jpg`;
+    const thumbKey = `thumb/${id}.jpg`;
+    const contentType = fullFile.type?.startsWith("image/") ? fullFile.type : "image/jpeg";
+
+    await Promise.all([
+      env.PHOTOS.put(fullKey, fullBytes, { httpMetadata: { contentType } }),
+      env.PHOTOS.put(thumbKey, thumbBlob.stream(), { httpMetadata: { contentType } })
+    ]);
+
+    await env.DB.prepare(
+      "INSERT INTO photos (id, r2_full_key, r2_thumb_key, sha256, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(id, fullKey, thumbKey, sha256, user.id, new Date().toISOString()).run();
+
+    return json({ ok: true, id, ref: `cloud:${id}`, duplicate: false }, 201);
+  }
+
+  // GET /api/photos/:id?size=thumb|full (authenticated private R2 stream)
+  const photoMatch = path.match(/^\/api\/photos\/([a-zA-Z0-9_-]{3,80})$/);
+  if (photoMatch && method === "GET") {
+    const id = photoMatch[1];
+    const size = url.searchParams.get("size") === "thumb" ? "thumb" : "full";
+    const row = await env.DB.prepare("SELECT r2_full_key, r2_thumb_key FROM photos WHERE id = ?").bind(id).first();
+    if (!row) return new Response("Not found", { status: 404 });
+
+    const key = size === "thumb" ? row.r2_thumb_key : row.r2_full_key;
+    const object = await env.PHOTOS.get(key);
+    if (!object) return new Response("Not found", { status: 404 });
+
+    const etag = object.httpEtag;
+    if (request.headers.get("If-None-Match") === etag) {
+      return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "private, max-age=31536000, immutable", Vary: "Cookie" } });
+    }
+
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "image/jpeg");
+    headers.set("ETag", etag);
+    headers.set("Cache-Control", "private, max-age=31536000, immutable");
+    headers.set("Vary", "Cookie");
+    headers.set("X-Content-Type-Options", "nosniff");
+    return new Response(object.body, { headers });
+  }
+
+  return json({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await handleApi(request, env, url);
+      } catch (err) {
+        if (err instanceof ResponseError) {
+          return json({ error: err.message }, err.status);
+        }
+        console.error(JSON.stringify({
+          event: "api_error",
+          path: url.pathname,
+          method: request.method,
+          error: err instanceof Error ? err.message : String(err)
+        }));
+        return json({ error: "Internal server error" }, 500);
+      }
+    }
+    return env.ASSETS.fetch(request);
+  }
+};
