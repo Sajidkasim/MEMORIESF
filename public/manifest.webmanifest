@@ -1,12 +1,12 @@
 {
   "id": "./",
-  "name": "Memories SF",
-  "short_name": "Memories SF",
+  "name": "Ever Since",
+  "short_name": "Ever Since",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#20181d",
-  "theme_color": "#20181d",
+  "background_color": "#1c1419",
+  "theme_color": "#1c1419",
   "icons": [
     { "src": "assets/icon-dark-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
     { "src": "assets/icon-dark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },

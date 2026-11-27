@@ -22,7 +22,9 @@ const icons = {
   download: '<path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>',
   upload: '<path d="M12 15V4m0 0-4 4m4-4 4 4M4 19h16"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2m-5 0 2 2"/>',
-  link: '<path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 1 0 7.1 7.1L13 19.1"/>'
+  link: '<path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 1 0 7.1 7.1L13 19.1"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H4.5A1.5 1.5 0 0 1 3 20Z"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -537,10 +539,33 @@ function setBusy(value) {
    Home Photo Carousel & Calm 1-Second Relationship Clock
 ------------------------------------------------------------------ */
 
+function syncSheetScale() {
+  const anySheetOpen = [...document.querySelectorAll("dialog.sheet")].some((d) => d.open);
+  document.body.classList.toggle("sheet-open", anySheetOpen);
+}
+
+function openDialog(dialog, focusEl = null) {
+  dialog.showModal();
+  dialog.scrollTop = 0;
+  syncSheetScale();
+  (focusEl || dialog).focus({ preventScroll: true });
+}
+
 function carousel(track, onSelect) {
   let index = -1;
   let stride = 0;
   let frame = 0;
+
+  function paint(position) {
+    if (motion.matches) return;
+    for (let i = 0; i < track.children.length; i++) {
+      const surface = track.children[i]?.firstElementChild;
+      if (!surface) continue;
+      const dist = Math.min(1, Math.abs(i - position));
+      surface.style.setProperty("--card-scale", String(1 - dist * 0.055));
+      surface.style.setProperty("--card-opacity", String(1 - dist * 0.24));
+    }
+  }
 
   function select(next, force = false) {
     if (!track.children[next] || (!force && next === index)) return;
@@ -562,6 +587,7 @@ function carousel(track, onSelect) {
     frame = 0;
     if (!stride) return;
     const position = Math.max(0, Math.min(track.children.length - 1, track.scrollLeft / stride));
+    paint(position);
     select(Math.round(position));
   }
 
@@ -572,6 +598,7 @@ function carousel(track, onSelect) {
       return;
     }
     track.scrollTo({ left: to * stride, behavior: "instant" });
+    paint(to);
     select(to);
   }
 
@@ -611,12 +638,11 @@ function carousel(track, onSelect) {
 }
 
 const homeTrack = $("#home-photos");
+const homeDots = $("#home-dots");
 const homeCarousel = carousel(homeTrack, (index, total) => {
-  const controls = $(".home-controls");
-  controls.hidden = total < 2;
-  controls.firstElementChild.disabled = index <= 0;
-  controls.lastElementChild.disabled = index >= total - 1;
   $("#home-photo-position").textContent = total ? `${index + 1} of ${total}` : "";
+  const dots = [...homeDots.children];
+  dots.forEach((dot, i) => dot.setAttribute("aria-selected", String(i === index)));
 });
 
 function refreshTogetherPhotos() {
@@ -631,35 +657,61 @@ function refreshTogetherPhotos() {
   if (state.coverPhoto) {
     seen.add(state.coverPhoto);
     const slide = element("figure", "home-frame");
-    const print = element("div", "home-print motion-surface");
+    const print = element("button", "home-print");
+    print.type = "button";
+    print.dataset.open = "settings";
     const image = displayImage(state.coverPhoto, "", "eager", false);
     image.alt = "Our vault cover photo";
-    print.append(image, element("span", "home-caption", "Sajid & Flaka"));
+    const capRow = element("span", "home-caption-row");
+    capRow.append(element("span", "home-caption", "Sajid & Flaka"), element("span", "home-caption-date", `Since ${anniversaryStartYear()}`));
+    print.append(image, capRow);
     slide.append(print);
     slides.push(slide);
   }
 
   for (const memory of ordered) {
     for (const ref of memoryPhotos(memory)) {
-      if (seen.has(ref)) continue;
+      if (seen.has(ref) || slides.length >= 10) continue;
       seen.add(ref);
       const slide = element("figure", "home-frame");
-      const print = element("div", "home-print motion-surface");
-      const image = displayImage(ref, "", "lazy", false);
+      const print = element("button", "home-print");
+      print.type = "button";
+      print.dataset.readMemory = memory.id;
+      const image = displayImage(ref, "", slides.length < 2 ? "eager" : "lazy", false);
       image.alt = memory.title;
-      print.append(image, element("span", "home-caption", memory.sample ? `${memory.title} · Sample` : memory.title));
+      const capRow = element("span", "home-caption-row");
+      capRow.append(
+        element("span", "home-caption", memory.title),
+        element("span", "home-caption-date", String(dateParts(memory.date)[0]))
+      );
+      print.append(image, capRow);
       slide.append(print);
       slides.push(slide);
     }
   }
   if (!slides.length) {
     const slide = element("div", "home-frame");
-    const print = element("div", "home-print home-placeholder motion-surface");
-    print.append(withIcon(element("span"), "heart"), element("p", "", "Your photos live here"));
+    const print = element("button", "home-print home-placeholder");
+    print.type = "button";
+    print.dataset.action = "add";
+    print.append(withIcon(element("span"), "heart"), element("p", "", "Tap to add your first memory"));
     slide.append(print);
     slides.push(slide);
   }
   homeTrack.replaceChildren(...slides);
+
+  homeDots.replaceChildren();
+  if (slides.length > 1) {
+    slides.forEach((_, idx) => {
+      const dot = element("button", "home-dot");
+      dot.type = "button";
+      dot.setAttribute("role", "tab");
+      dot.setAttribute("aria-label", `Photo ${idx + 1} of ${slides.length}`);
+      dot.setAttribute("aria-selected", String(idx === 0));
+      dot.addEventListener("click", () => homeCarousel.move(idx, true));
+      homeDots.append(dot);
+    });
+  }
   homeCarousel.reset();
 }
 
@@ -690,6 +742,30 @@ function togetherDuration(start, today) {
   return [Math.floor(months / 12), months % 12, days];
 }
 
+function ordinal(n) {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] || "th"}`;
+}
+
+function updateNextAnniversaryPill(now) {
+  const pill = $("#next-anniversary-pill");
+  if (!pill) return;
+  const [startYear, aMonth, aDay] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let nextAnniv = new Date(now.getFullYear(), aMonth - 1, aDay);
+  if (nextAnniv < todayMid) nextAnniv = new Date(now.getFullYear() + 1, aMonth - 1, aDay);
+  const daysLeft = Math.round((nextAnniv - todayMid) / dayMs);
+  const nextNumber = nextAnniv.getFullYear() - startYear;
+  if (nextNumber <= 0) {
+    pill.textContent = "";
+    return;
+  }
+  pill.textContent = daysLeft === 0
+    ? `✦ Happy ${ordinal(nextNumber)} today!`
+    : `✦ ${ordinal(nextNumber)} in ${daysLeft}d`;
+}
+
 function updateClock() {
   const now = new Date();
   const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
@@ -705,6 +781,7 @@ function updateClock() {
     }).join(", ");
     $("#timer-summary").textContent = elapsed ? `Together for ${summary}` : "Our anniversary is still ahead.";
     $("#home-title").innerHTML = elapsed ? "Together <em>for</em>" : "Together <em>in</em>";
+    updateNextAnniversaryPill(now);
   }
   let values;
   if (elapsed) {
@@ -721,7 +798,17 @@ function updateClock() {
     ];
   }
   clockDigits.forEach((digit, index) => {
-    if (previousParts[index] !== values[index]) digit.textContent = String(values[index]).padStart(2, "0");
+    if (previousParts[index] !== values[index]) {
+      digit.textContent = String(values[index]).padStart(2, "0");
+      if (index === 5 && !motion.matches) {
+        const secPill = digit.closest(".clock-sec");
+        if (secPill) {
+          secPill.classList.remove("tick");
+          void secPill.offsetWidth;
+          secPill.classList.add("tick");
+        }
+      }
+    }
   });
   previousParts = values;
 }
@@ -1037,8 +1124,7 @@ function openYearIndex() {
     tile.append(content);
     grid.append(tile);
   }
-  yearsDialog.showModal();
-  yearsDialog.scrollTop = 0;
+  openDialog(yearsDialog);
 }
 
 /* ------------------------------------------------------------------
@@ -1094,8 +1180,7 @@ function openSearch(initialChip = "all") {
     btn.setAttribute("aria-pressed", String(btn.dataset.searchChip === searchChip));
   });
   renderSearchResults();
-  searchDialog.showModal();
-  setTimeout(() => $("#search-input").focus(), 60);
+  openDialog(searchDialog, $("#search-input"));
 }
 
 /* ------------------------------------------------------------------
@@ -1150,8 +1235,7 @@ function openMemory(id) {
 
   readerInner.style.transform = "";
   readerInner.style.opacity = "";
-  reader.showModal();
-  reader.scrollTop = 0;
+  openDialog(reader);
 }
 
 function renderGallery(media, memory, photos) {
@@ -1387,8 +1471,20 @@ function renderDraftPhotos() {
   const container = $("#photo-list");
   container.replaceChildren();
   draftPhotos.forEach((ref, index) => {
-    const thumb = element("div", "photo-thumb");
-    const remove = withIcon(element("button"), "close");
+    const thumb = element("div", index === 0 ? "photo-thumb is-cover" : "photo-thumb");
+    const selectBtn = element("button", "photo-thumb-btn");
+    selectBtn.type = "button";
+    selectBtn.setAttribute("aria-label", index === 0 ? "Cover photo" : `Set photo ${index + 1} as cover`);
+    selectBtn.append(displayImage(ref, "", "eager", true));
+    selectBtn.addEventListener("click", () => {
+      if (photoTask || busy || index === 0) return;
+      const [picked] = draftPhotos.splice(index, 1);
+      draftPhotos.unshift(picked);
+      renderDraftPhotos();
+      notify("Set as cover photo");
+    });
+
+    const remove = withIcon(element("button", "photo-remove"), "close");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
     remove.addEventListener("click", () => {
@@ -1396,9 +1492,14 @@ function renderDraftPhotos() {
       draftPhotos.splice(index, 1);
       renderDraftPhotos();
     });
-    thumb.append(displayImage(ref, "", "eager", true), remove);
+
+    thumb.append(selectBtn, remove);
+    if (index === 0 && draftPhotos.length > 1) {
+      thumb.append(element("span", "photo-cover-badge", "Cover"));
+    }
     container.append(thumb);
   });
+  $("#photo-cover-hint").hidden = draftPhotos.length < 2;
   $("#photos").parentElement.hidden = draftPhotos.length >= MAX_PHOTOS;
 }
 
@@ -1451,8 +1552,7 @@ function openEditor(memory = null, prefillYear = null) {
   form.elements.precision.value = initialDate.mode;
   renderDateFields(initialDate);
   renderEditorFormat();
-  editor.showModal();
-  editor.scrollTop = 0;
+  openDialog(editor);
 }
 
 /* ------------------------------------------------------------------
@@ -1610,8 +1710,7 @@ function openMap() {
     button.append(thumbnail, copy);
     list.append(button);
   }
-  mapDialog.showModal();
-  mapDialog.scrollTop = 0;
+  openDialog(mapDialog);
 }
 
 function selectMapPlace(id) {
@@ -1659,7 +1758,7 @@ function openSettings() {
   $("#settings-error").textContent = "";
   refreshCloudSettingsUI();
   renderCoverPreview(state.coverPhoto);
-  settings.showModal();
+  openDialog(settings);
 }
 
 function downloadFile(filename, content, mimeType) {
@@ -1684,23 +1783,23 @@ function exportAnniversaryIcs() {
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Memories SF//Anniversary//EN",
+    "PRODID:-//Ever Since//Anniversary//EN",
     "BEGIN:VEVENT",
-    `UID:memories-sf-anniversary-${dt}@local`,
+    `UID:ever-since-anniversary-${dt}@local`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${dt}`,
     "RRULE:FREQ=YEARLY",
-    "SUMMARY:Sajid & Flaka Anniversary — Memories SF",
-    "DESCRIPTION:Open Memories SF to revisit your memories together.",
+    "SUMMARY:Sajid & Flaka Anniversary — Ever Since",
+    "DESCRIPTION:Open Ever Since to revisit your memories together.",
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
-    "DESCRIPTION:Happy Anniversary! Open Memories SF.",
+    "DESCRIPTION:Happy Anniversary! Open Ever Since.",
     "TRIGGER:-PT0M",
     "END:VALARM",
     "END:VEVENT",
     "END:VCALENDAR"
   ].join("\r\n");
-  downloadFile("memories-sf-anniversary.ics", ics, "text/calendar;charset=utf-8");
+  downloadFile("ever-since-anniversary.ics", ics, "text/calendar;charset=utf-8");
   notify("Calendar reminder downloaded");
 }
 
@@ -1717,7 +1816,7 @@ async function exportVaultBackup() {
       }
     }
     const payload = {
-      app: "Memories SF",
+      app: "Ever Since",
       exportedAt: new Date().toISOString(),
       anniversary: state.anniversary,
       author: state.author,
@@ -1725,7 +1824,7 @@ async function exportVaultBackup() {
       memories: state.memories,
       embeddedPhotos: photosOut
     };
-    downloadFile(`memories-sf-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
+    downloadFile(`ever-since-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
     notify("Vault backup downloaded");
   } catch {
     notify("Could not export backup");
@@ -1869,7 +1968,7 @@ function refreshCloudSettingsUI() {
     logoutBtn.hidden = true;
     lockBtn.hidden = false;
     lockVeilSetting.hidden = false;
-    note.textContent = "Personalise Memories SF. Photos and stories are stored privately in this browser’s IndexedDB.";
+    note.textContent = "Personalise Ever Since. Photos and stories are stored privately in this browser’s IndexedDB.";
     return;
   }
   box.hidden = false;
@@ -2076,10 +2175,23 @@ async function finishCloudSignIn(user) {
    Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
 ------------------------------------------------------------------ */
 
+let lastPageWasMemories = null;
 function showCurrentPage(focus = false) {
   const showMemories = location.hash === "#memories";
-  $("#home").hidden = showMemories;
-  $("#memories").hidden = !showMemories;
+  const homeEl = $("#home");
+  const memEl = $("#memories");
+  homeEl.hidden = showMemories;
+  memEl.hidden = !showMemories;
+
+  if (lastPageWasMemories !== null && lastPageWasMemories !== showMemories && !motion.matches) {
+    const incoming = showMemories ? memEl : homeEl;
+    const animClass = showMemories ? "view-enter-forward" : "view-enter-back";
+    incoming.classList.remove("view-enter-forward", "view-enter-back");
+    void incoming.offsetWidth;
+    incoming.classList.add(animClass);
+  }
+  lastPageWasMemories = showMemories;
+
   if (showMemories) {
     requestAnimationFrame(() => scrollToYear(activeYear, false));
   }
@@ -2102,7 +2214,7 @@ function applyTheme() {
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
-  $('meta[name="theme-color"]').content = theme === "dark" ? "#20181d" : "#f7f2ee";
+  $('meta[name="theme-color"]').content = theme === "dark" ? "#1a1217" : "#f6f0eb";
   const iconSrc = theme === "dark" ? "assets/icon-dark-180.png" : "assets/icon-light-180.png";
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
@@ -2381,6 +2493,7 @@ document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("cancel", (event) => {
     if (busy || photoTask) event.preventDefault();
   });
+  dialog.addEventListener("close", syncSheetScale);
 });
 
 form.addEventListener("input", saveEditorDraft);
