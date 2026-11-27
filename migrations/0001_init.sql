@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_seen_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  ip TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL DEFAULT 0,
+  window_start TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS vault_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   anniversary TEXT NOT NULL,        -- 'YYYY-MM-DD'
