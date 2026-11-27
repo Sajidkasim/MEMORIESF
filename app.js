@@ -149,15 +149,24 @@ function countLabel(count) {
   return count === 1 ? "1 memory" : `${count} memories`;
 }
 
-function memoryCount(yearNumber) {
-  return state.memories.filter((memory) => dateParts(memory.date)[0] === yearNumber).length;
-}
-
 function renderYearLists() {
+  const summaries = new Map();
+  for (const { memory } of entries) {
+    if (!memory) continue;
+    const memoryYear = dateParts(memory.date)[0];
+    if (!summaries.has(memoryYear)) summaries.set(memoryYear, { count: 0, image: null });
+    const summary = summaries.get(memoryYear);
+    summary.count += 1;
+    summary.image ??= memoryPhotos(memory)[0] ?? null;
+  }
   for (const [yearNumber, cell] of yearButtons) {
-    const count = memoryCount(yearNumber);
+    const summary = summaries.get(yearNumber);
     cell.setAttribute("aria-current", String(yearNumber === year));
-    cell.lastChild.textContent = countLabel(count);
+    const preview = cell.firstElementChild;
+    if (summary?.image) preview.replaceChildren(displayImage(summary.image, "", "lazy"));
+    else preview.replaceChildren(...(summary ? [withIcon(element("span"), "letter")] : []));
+    preview.hidden = !summary;
+    cell.lastChild.textContent = countLabel(summary?.count ?? 0);
   }
 }
 
@@ -165,7 +174,7 @@ const yearButtons = YEARS.map((yearNumber) => {
   const cell = element("button", "year-cell");
   cell.type = "button";
   cell.dataset.year = yearNumber;
-  cell.append(element("span", "", yearNumber), element("small"));
+  cell.append(element("span", "year-preview"), element("span", "", yearNumber), element("small"));
   yearGrid.append(cell);
   return [yearNumber, cell];
 });
@@ -217,7 +226,14 @@ function renderMemory(memory) {
   const photos = memoryPhotos(memory);
   const letter = !photos.length;
   const cover = element("div", letter ? "memory-cover letter-cover" : "memory-cover photo-cover");
-  if (letter) cover.append(renderLetterArt());
+  let envelope;
+  if (letter) {
+    envelope = element("button", "envelope-button");
+    envelope.type = "button";
+    envelope.setAttribute("aria-label", `Open letter: ${memory.title}`);
+    envelope.append(renderLetterArt());
+    cover.append(envelope);
+  }
   else cover.append(displayImage(photos[0], "cover-photo", "lazy"));
 
   const type = element("span", "cover-kind");
@@ -263,12 +279,15 @@ function renderMemory(memory) {
   if (!letter && !memory.sample && photos.some((src) => src.startsWith("assets/"))) {
     body.append(element("p", "empty-story", "Illustrative photo"));
   }
-  read.addEventListener("click", () => {
+  function readStory() {
+    if (letter) cover.classList.add("letter-open");
     // Bring the story into this card's own scrollport without moving the deck.
     const top = details.offsetTop - 8;
     body.focus({ preventScroll: true });
     slide.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
-  });
+  }
+  read.addEventListener("click", readStory);
+  envelope?.addEventListener("click", readStory);
   details.append(bar, body);
   slide.append(cover, details);
   return slide;
@@ -326,6 +345,10 @@ function setActive(index) {
   if (previous) previous.inert = true;
   current.inert = false;
   activeIndex = index;
+  for (const nearby of [index, index - 1, index + 1]) {
+    const image = deck.children[nearby]?.querySelector(".cover-photo");
+    if (image?.loading === "lazy") image.loading = "eager";
+  }
   const entry = entries[index];
   year = entryYear(entry);
   try {
@@ -535,6 +558,7 @@ function openEditor(memory, format = "photo") {
   $("#memory-input-title").value = memory?.title ?? "";
   $("#memory-input-story").value = memory?.story ?? "";
   loadPlaceFields(memory);
+  $("#memory-extras").open = false;
   const authorField = $("#memory-input-author");
   authorField.querySelector('option[value="Sajid & Flaka"]')?.remove();
   if (memory?.author === "Sajid & Flaka") authorField.append(new Option(memory.author, memory.author));
@@ -847,6 +871,10 @@ document.addEventListener("click", (event) => {
     openMap();
   } else if (button.dataset.open === "settings") {
     openSettings();
+  } else if (button.dataset.action === "year-beginning") {
+    yearDialog.close();
+    const beginning = firstMemory();
+    jumpToYear(beginning ? dateParts(beginning.date)[0] : START_YEAR, beginning?.id);
   } else if (button.dataset.year) {
     yearDialog.close();
     jumpToYear(Number(button.dataset.year));
@@ -943,6 +971,7 @@ form.addEventListener("submit", async (event) => {
   let place;
   try { place = readPlaceFields(); }
   catch (error) {
+    $("#memory-extras").open = true;
     $("#editor-error").textContent = error.message;
     return;
   }

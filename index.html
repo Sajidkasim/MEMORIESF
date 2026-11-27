@@ -102,6 +102,7 @@
   <dialog id="years-dialog" class="sheet" aria-labelledby="years-heading">
     <div class="sheet-inner">
       <header class="sheet-head"><h2 id="years-heading">Choose a year</h2><button type="button" data-close class="icon-button" aria-label="Close year index" data-icon="close"></button></header>
+      <button type="button" class="year-beginning" data-action="year-beginning"><span data-icon="heart"></span> 2013 · Where it began</button>
       <div id="year-grid" class="year-grid"></div>
     </div>
   </dialog>
@@ -142,6 +143,9 @@
           <div id="date-fields" class="date-fields"></div>
         </fieldset>
         <label><span id="story-label">Story</span> <span id="story-optional" class="optional">optional</span><textarea id="memory-input-story" maxlength="3000" rows="4" placeholder="What do you remember?"></textarea></label>
+        <details id="memory-extras" class="memory-extras">
+          <summary>More details</summary>
+          <div class="extras-body">
         <label>Place <span class="optional">optional</span><input id="memory-place" list="known-places" maxlength="100" placeholder="Town, city or a place you remember"><datalist id="known-places"></datalist></label>
         <details id="coordinate-fields" class="coordinate-fields">
           <summary>Set a custom map pin</summary>
@@ -152,6 +156,8 @@
           <p class="settings-note">Choose a suggested place or enter both coordinates to show a pin.</p>
         </details>
         <label>Added by<select id="memory-input-author"><option>Sajid</option><option>Flaka</option></select></label>
+          </div>
+        </details>
         <p class="inline-error" id="editor-error" role="alert"></p>
       </div>
       <footer class="form-footer">

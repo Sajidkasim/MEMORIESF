@@ -270,3 +270,30 @@ fieldset legend { margin-bottom: 6px; padding: 0; }
   .brand h1 { font-size: clamp(1.84rem, 8vw, 2.23rem); }
   .together { height: min(660px, calc(100dvh - 24px)); }
 }
+
+/* Keep the nearby card visible and the dock outside the scrolling surface. */
+.memory-deck { gap: 9px; }
+.memory-details { margin-top: 0; padding-top: 9px; }
+.detail-bar { border-bottom: 1px solid #bc80942b; }
+.memory-copy { padding-top: 0; }
+.envelope-button { position: absolute; inset: 12% 13% auto; height: clamp(130px,26dvh,236px); padding: 0; border: 0; border-radius: 20px; background: transparent; }
+.envelope-button .letter-art { inset: 0; width: min(86%,270px); }
+.letter-paper, .letter-envelope, .letter-seal { transition: transform 340ms var(--ease); }
+.envelope-button:hover .letter-paper { transform: translateY(-8px) rotate(-9deg); }
+.letter-open .letter-paper { transform: translateY(-21%) rotate(-4deg); }
+.letter-open .letter-seal { transform: translateY(5px) rotate(9deg); }
+.year-beginning { display: inline-flex; align-items: center; gap: 7px; margin: 10px 17px 0; padding: 0 12px; min-height: 44px; border: 0; border-radius: 100px; background: #f8dce9; color: #713a57; font-weight: 650; font-size: .88rem; }
+.year-grid { align-items: stretch; }
+.year-cell { padding: 4px 4px 7px; align-content: start; grid-template-rows: 1fr auto auto; }
+.year-cell:not(:has(.year-preview:not([hidden]))) { align-content: center; grid-template-rows: auto auto; }
+.year-preview { display: grid; place-items: center; min-height: 37px; height: clamp(37px, 7dvh, 62px); overflow: hidden; margin-bottom: 3px; border-radius: 7px; background: #efd1e0; color: #925071; }
+.year-preview img { width: 100%; height: 100%; object-fit: cover; }
+.memory-extras { border-top: 1px solid var(--line); padding-top: 10px; }
+.memory-extras > summary { min-height: 36px; color: #844664; cursor: pointer; font-weight: 600; }
+.extras-body { display: grid; gap: 12px; }
+.extras-body > label { display: grid; gap: 5px; font-size: .92rem; font-weight: 550; }
+.extras-body > label .optional { display: inline; }
+@media (max-width: 570px) {
+  .memory-cover { min-height: max(205px,calc(100% - 95px)); }
+  .letter-cover .cover-heading { margin-top: clamp(130px, 25dvh, 218px); }
+}
