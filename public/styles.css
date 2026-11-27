@@ -2,16 +2,16 @@
   color-scheme: light;
   --bg: #f6f0eb;
   --panel: #fffbf8;
-  --raised: #ede2da;
-  --glass: rgba(255, 251, 248, 0.78);
-  --glass-strong: rgba(255, 251, 248, 0.9);
-  --glass-rim: rgba(255, 255, 255, 0.88);
-  --ink: #241219;
-  --muted: #5c414b;
-  --line: rgba(136, 59, 84, 0.22);
-  --line-strong: rgba(136, 59, 84, 0.34);
+  --raised: #ede3dc;
+  --glass: #fffbf8;
+  --glass-strong: #fffbf8;
+  --glass-rim: transparent;
+  --ink: #221017;
+  --muted: #614751;
+  --line: rgba(110, 56, 76, 0.14);
+  --line-strong: rgba(110, 56, 76, 0.22);
   --accent: #8a3552;
-  --accent-soft: rgba(138, 53, 82, 0.12);
+  --accent-soft: rgba(138, 53, 82, 0.11);
   --button: #792d47;
   --button-top: #923a58;
   --button-hover: #5f2036;
@@ -20,9 +20,9 @@
   --glow: #ecc9bd;
   --map-land: #cea09a;
   --map-water: #f1e4dc;
-  --shadow: 0 20px 50px rgba(56, 22, 37, 0.16), 0 4px 14px rgba(56, 22, 37, 0.08);
-  --card-shadow: 0 8px 24px rgba(56, 22, 37, 0.09), 0 1px 3px rgba(56, 22, 37, 0.06);
-  --dock-shadow: 0 12px 32px rgba(56, 22, 37, 0.18), 0 2px 8px rgba(56, 22, 37, 0.08);
+  --shadow: 0 18px 44px rgba(56, 22, 37, 0.14), 0 3px 10px rgba(56, 22, 37, 0.06);
+  --card-shadow: 0 4px 16px rgba(56, 22, 37, 0.07), 0 1px 2px rgba(56, 22, 37, 0.05);
+  --dock-shadow: 0 10px 28px rgba(56, 22, 37, 0.14), 0 2px 6px rgba(56, 22, 37, 0.06);
   --serif: "Baskerville", "Iowan Old Style", Georgia, serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", sans-serif;
   --ease: cubic-bezier(.22, 1, .36, 1);
@@ -32,18 +32,18 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1a1217;
-  --panel: #271c23;
-  --raised: #382832;
-  --glass: rgba(44, 31, 39, 0.78);
-  --glass-strong: rgba(44, 31, 39, 0.92);
-  --glass-rim: rgba(255, 226, 236, 0.16);
-  --ink: #fff3ef;
-  --muted: #dfc3cf;
-  --line: rgba(243, 174, 193, 0.24);
-  --line-strong: rgba(243, 174, 193, 0.38);
+  --bg: #181116;
+  --panel: #241a21;
+  --raised: #33242e;
+  --glass: #261b23;
+  --glass-strong: #261b23;
+  --glass-rim: transparent;
+  --ink: #fff4f0;
+  --muted: #d8bcc8;
+  --line: rgba(243, 174, 193, 0.12);
+  --line-strong: rgba(243, 174, 193, 0.2);
   --accent: #f6b3c6;
-  --accent-soft: rgba(246, 179, 198, 0.16);
+  --accent-soft: rgba(246, 179, 198, 0.14);
   --button: #f0b1c2;
   --button-top: #fbd0dc;
   --button-hover: #f9cbd7;
@@ -52,9 +52,9 @@
   --glow: #5d3041;
   --map-land: #8b5467;
   --map-water: #352632;
-  --shadow: 0 22px 56px rgba(6, 2, 5, 0.62), 0 4px 16px rgba(6, 2, 5, 0.36);
-  --card-shadow: 0 10px 28px rgba(6, 2, 5, 0.44), 0 1px 4px rgba(6, 2, 5, 0.28);
-  --dock-shadow: 0 16px 38px rgba(4, 1, 4, 0.62), 0 2px 10px rgba(4, 1, 4, 0.36);
+  --shadow: 0 20px 50px rgba(6, 2, 5, 0.56), 0 4px 14px rgba(6, 2, 5, 0.32);
+  --card-shadow: 0 8px 24px rgba(6, 2, 5, 0.36), 0 1px 3px rgba(6, 2, 5, 0.22);
+  --dock-shadow: 0 14px 34px rgba(4, 1, 4, 0.56), 0 2px 8px rgba(4, 1, 4, 0.3);
 }
 
 * { box-sizing: border-box; }
@@ -162,10 +162,7 @@ button:active:not(:disabled), .primary:active, .subtle:active, .chip:active, .ta
 .subtle, .icon-button, .chip {
   padding-inline: 15px;
   border: 1px solid var(--line);
-  background: var(--glass);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 1px 0 var(--glass-rim);
+  background: var(--panel);
 }
 .icon-button { width: 40px; min-height: 40px; padding: 0; flex: 0 0 40px; }
 .subtle:hover:not(:disabled), .icon-button:hover:not(:disabled), .chip:hover:not(:disabled) {
@@ -360,155 +357,108 @@ body.sheet-open .app-shell {
   min-width: 0;
   z-index: 1;
 }
-.hero-heading-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.hero-names {
-  color: var(--accent);
-  font-size: .74rem;
-  font-weight: 750;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-}
-.hero-content h1 {
-  margin: 4px 0 0;
-  font: 700 clamp(2.5rem, 6.2vw, 5.2rem)/.92 var(--serif);
-  letter-spacing: -.045em;
-}
-.hero-content h1 em { font-weight: 700; color: var(--accent); }
-.hero-content h1:focus { outline: none; }
-
-.milestone-chip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: .74rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.milestone-chip:empty { display: none; }
-
-/* Bento Countdown Widget */
-.clock-bento {
+/* Unified Hero Countdown Card (Clean Matte Surface — Zero Box Clutter) */
+.countdown-card {
   display: grid;
-  gap: 8px;
   max-width: 520px;
-}
-.clock-major, .clock-minor {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.clock-tile {
-  display: grid;
-  place-items: center;
-  gap: 2px;
-  padding: 13px 6px 11px;
-  border-radius: 18px;
+  border-radius: 22px;
   border: 1px solid var(--line);
-  background: var(--glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-rim);
+  background: var(--panel);
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
 }
-.clock-tile strong {
-  font: 700 clamp(1.8rem, 4.4vw, 2.75rem)/1 var(--serif);
-  font-variant-numeric: lining-nums tabular-nums;
-  letter-spacing: -.03em;
-  color: var(--ink);
-}
-.clock-tile small {
-  color: var(--muted);
-  font-size: .72rem;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-.clock-pill {
+.countdown-top {
   display: flex;
   align-items: baseline;
-  justify-content: center;
-  gap: 5px;
-  padding: 9px 8px;
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 74%, var(--panel));
-  box-shadow: inset 0 1px 0 var(--glass-rim);
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px 8px;
 }
-.clock-pill strong {
-  font: 700 clamp(1.12rem, 2.6vw, 1.4rem)/1 var(--serif);
+.countdown-top h1 {
+  margin: 0;
+  font: 700 clamp(1.55rem, 5.2vw, 2.2rem)/1 var(--serif);
+  letter-spacing: -.035em;
+}
+.countdown-top h1 em { font-weight: 700; color: var(--accent); }
+.countdown-top h1:focus { outline: none; }
+.milestone-label {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: .78rem;
+  font-weight: 750;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+.milestone-label:empty { display: none; }
+
+.countdown-major {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 6px 8px 14px;
+}
+.countdown-unit {
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+}
+.countdown-unit + .countdown-unit {
+  border-left: 1px solid var(--line);
+}
+.countdown-unit strong {
+  font: 700 clamp(2.15rem, 8.2vw, 3.1rem)/.95 var(--serif);
   font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -.035em;
+  color: var(--ink);
 }
-.clock-pill small {
+.countdown-unit small {
   color: var(--muted);
-  font-size: .68rem;
-  font-weight: 700;
-  letter-spacing: .04em;
+  font-size: .7rem;
+  font-weight: 750;
+  letter-spacing: .08em;
   text-transform: uppercase;
 }
-.clock-sec strong { color: var(--accent); }
-.clock-sec.tick { animation: tick-pulse 260ms var(--ease); }
-@keyframes tick-pulse {
-  0% { transform: scale(1); }
-  45% { transform: scale(1.03); }
-  100% { transform: scale(1); }
-}
 
-.home-meta-row {
+.countdown-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  max-width: 520px;
-  margin-top: 10px;
+  padding: 11px 18px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raised) 52%, var(--panel));
 }
-.since { margin: 0; color: var(--muted); font-size: .84rem; font-weight: 600; }
-.text-chip {
+.countdown-live {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--glass);
-  color: var(--accent);
-  font-size: .78rem;
-  font-weight: 700;
+  align-items: baseline;
+  gap: 3px;
+  font: 700 1.05rem/1 var(--serif);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: .02em;
 }
-.text-chip svg { width: 13px; height: 13px; }
+.countdown-live span { color: var(--muted); opacity: .65; font-family: var(--sans); font-size: .9rem; }
+.countdown-live .sec-val { color: var(--accent); display: inline-block; min-width: 1.4em; }
+.countdown-live .sec-val.tick { animation: tick-pulse 220ms var(--ease); }
+@keyframes tick-pulse {
+  0% { opacity: .65; transform: translateY(-1px); }
+  100% { opacity: 1; transform: none; }
+}
+.since { margin: 0; color: var(--muted); font-size: .82rem; font-weight: 700; }
 
-/* Fluid Peeking Home Photo Stack */
+/* Fluid Home Photo Stack (Flush-Aligned, Full-Width on Single Photo) */
 .hero-art {
   position: relative;
   grid-column: 2;
   grid-row: 1;
   height: min(60dvh, 520px);
-  min-height: 260px;
+  min-height: 240px;
   min-width: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
   isolation: isolate;
 }
-.hero-light {
-  position: absolute;
-  z-index: -2;
-  inset: 0;
-  background: radial-gradient(ellipse, var(--glow), transparent 72%);
-  opacity: .42;
-  pointer-events: none;
-}
+.hero-light { display: none; }
 .motion-track {
   display: flex;
   position: relative;
@@ -527,21 +477,25 @@ body.sheet-open .app-shell {
 .home-photos {
   flex: 1 1 auto;
   min-height: 0;
-  padding-inline: 5%;
-  scroll-padding-inline: 5%;
+  padding-inline: var(--gutter);
+  scroll-padding-inline: var(--gutter);
 }
 .home-photos > * {
   flex: 0 0 90%;
   width: 90%;
   margin: 0;
-  scroll-snap-align: center;
+  scroll-snap-align: start;
   scroll-snap-stop: always;
+}
+.home-photos.is-single > * {
+  flex: 0 0 100%;
+  width: 100%;
 }
 .home-frame {
   display: flex;
   height: 100%;
   min-height: 0;
-  padding: 4px 0;
+  padding: 0;
 }
 .home-print {
   display: grid;
@@ -550,29 +504,29 @@ body.sheet-open .app-shell {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: 8px 8px 0;
-  border-radius: 20px;
-  border: 1px solid var(--line-strong);
+  padding: 0;
+  border-radius: 22px;
+  border: 1px solid var(--line);
   background: var(--panel);
-  box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-rim);
+  box-shadow: var(--card-shadow);
   text-align: left;
   transform: scale(var(--card-scale, 1));
   opacity: var(--card-opacity, 1);
-  transition: transform 280ms var(--ease), opacity 280ms var(--ease);
+  transition: transform 260ms var(--ease), opacity 260ms var(--ease);
 }
 .home-print img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 13px;
+  border-radius: 0;
 }
 .home-caption-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 4px 9px;
+  padding: 10px 15px 11px;
 }
 .home-caption {
   overflow: hidden;
@@ -583,31 +537,29 @@ body.sheet-open .app-shell {
 }
 .home-caption-date {
   flex: 0 0 auto;
-  font-size: .72rem;
+  font-size: .74rem;
   font-weight: 700;
   color: var(--accent);
 }
 .home-placeholder { place-content: center; place-items: center; text-align: center; background: var(--raised); }
 .home-placeholder p { margin: 6px; font-weight: 600; }
 
-/* Apple-Style Page Indicator Dots */
+/* Minimal Page Indicator Dots */
 .home-dots-wrap {
   flex: 0 0 auto;
   display: flex;
   justify-content: center;
   padding-top: 8px;
 }
+.home-dots-wrap:has(.home-dots:empty) { display: none; }
 .home-dots {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 11px;
+  padding: 5px 10px;
   border-radius: 999px;
+  background: var(--panel);
   border: 1px solid var(--line);
-  background: var(--glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: inset 0 1px 0 var(--glass-rim);
 }
 .home-dots:empty { display: none; }
 .home-dot {
@@ -625,7 +577,7 @@ body.sheet-open .app-shell {
   background: var(--accent);
 }
 
-/* Native iOS 26 Floating Liquid Glass Bottom Tab Bar (Home) */
+/* Floating Bottom Tab Bar (Solid Matte — Keeping Crisp Animated Buttons) */
 .floating-tabbar {
   position: fixed;
   left: 50%;
@@ -646,11 +598,9 @@ body.sheet-open .app-shell {
   gap: 4px;
   padding: 5px;
   border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--glass-strong);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: var(--dock-shadow), inset 0 1px 0 var(--glass-rim);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--dock-shadow);
 }
 .tab-item {
   display: inline-flex;
@@ -956,15 +906,14 @@ body.sheet-open .app-shell {
   justify-items: center;
   text-align: center;
   gap: 14px;
-  margin-top: min(8vh, 52px);
-  padding: 36px 22px;
-  border-radius: 26px;
+  margin-top: 8px;
+  padding: 44px 24px;
+  border-radius: 24px;
   border: 1px dashed var(--line-strong);
-  background: var(--glass);
-  box-shadow: inset 0 1px 0 var(--glass-rim);
+  background: var(--panel);
 }
 .chapter-empty-year {
-  font: 700 clamp(3.8rem, 17vw, 5.8rem)/.9 var(--serif);
+  font: 700 clamp(3.8rem, 17vw, 5.4rem)/.9 var(--serif);
   color: color-mix(in srgb, var(--accent) 28%, transparent);
   letter-spacing: -.04em;
   user-select: none;
@@ -991,11 +940,9 @@ body.sheet-open .app-shell {
   min-height: 54px;
   flex: 0 0 54px;
   border-radius: 50%;
-  border: 1px solid var(--line-strong);
-  background: var(--glass-strong);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: var(--dock-shadow), inset 0 1px 0 var(--glass-rim);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--dock-shadow);
   color: var(--ink);
 }
 .year-pill {
@@ -1005,11 +952,9 @@ body.sheet-open .app-shell {
   justify-content: space-between;
   padding: 5px;
   border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--glass-strong);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: var(--dock-shadow), inset 0 1px 0 var(--glass-rim);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--dock-shadow);
 }
 .year-pill .icon-button {
   background: transparent;
@@ -1580,10 +1525,10 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
   .home {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     align-items: stretch;
-    gap: clamp(10px, 1.8dvh, 18px);
-    padding: 10px 0 calc(84px + env(safe-area-inset-bottom));
+    gap: 14px;
+    padding: 12px 0 calc(84px + env(safe-area-inset-bottom));
     overflow: hidden;
   }
   .hero-art {
@@ -1594,25 +1539,28 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
     margin-inline: calc(var(--gutter) * -1);
   }
   .home-photos {
-    padding-inline: 7%;
-    scroll-padding-inline: 7%;
+    padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter);
   }
   .home-photos > * {
-    flex: 0 0 86%;
-    width: 86%;
+    flex: 0 0 90%;
+    width: 90%;
   }
-  .home-print { padding: 7px 7px 0; border-radius: 19px; }
-  .home-caption-row { padding: 7px 4px 8px; }
-  .home-caption { font-size: .96rem; }
+  .home-photos.is-single > * {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .home-print { border-radius: 20px; }
+  .home-caption-row { padding: 9px 14px 10px; }
+  .home-caption { font-size: .98rem; }
 
   .hero-content { flex: 0 0 auto; }
-  .hero-heading-row { margin-bottom: 10px; }
-  .hero-content h1 { font-size: clamp(2.15rem, 8.8vw, 2.85rem); }
-  .clock-tile { padding: 11px 6px 9px; border-radius: 16px; }
-  .clock-tile strong { font-size: clamp(1.65rem, 6.8vw, 2.15rem); }
-  .clock-pill { padding: 8px 6px; border-radius: 12px; }
-  .clock-pill strong { font-size: 1.08rem; }
-  .home-meta-row { margin-top: 8px; }
+  .countdown-card { max-width: none; border-radius: 20px; }
+  .countdown-top { padding: 13px 16px 6px; }
+  .countdown-top h1 { font-size: clamp(1.5rem, 6vw, 1.95rem); }
+  .countdown-major { padding: 4px 6px 12px; }
+  .countdown-unit strong { font-size: clamp(2.05rem, 8.6vw, 2.65rem); }
+  .countdown-foot { padding: 10px 16px; }
 
   .sheet {
     margin: auto 0 0;

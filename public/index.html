@@ -76,31 +76,23 @@
         </div>
 
         <div class="hero-content">
-          <div class="hero-heading-row">
-            <div>
-              <div class="hero-names">Sajid &amp; Flaka</div>
-              <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
-            </div>
-            <span id="next-anniversary-pill" class="milestone-chip"></span>
-          </div>
-
           <p id="timer-summary" class="sr-only"></p>
-          <div class="clock-bento" aria-hidden="true">
-            <div class="clock-major">
-              <div class="clock-tile"><strong data-clock="0">00</strong><small>Years</small></div>
-              <div class="clock-tile"><strong data-clock="1">00</strong><small>Months</small></div>
-              <div class="clock-tile"><strong data-clock="2">00</strong><small>Days</small></div>
+          <div class="countdown-card">
+            <div class="countdown-top">
+              <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
+              <span id="next-anniversary-pill" class="milestone-label"></span>
             </div>
-            <div class="clock-minor">
-              <div class="clock-pill"><strong data-clock="3">00</strong><small>Hrs</small></div>
-              <div class="clock-pill"><strong data-clock="4">00</strong><small>Min</small></div>
-              <div class="clock-pill clock-sec"><strong data-clock="5">00</strong><small>Sec</small></div>
+            <div class="countdown-major" aria-hidden="true">
+              <div class="countdown-unit"><strong data-clock="0">00</strong><small>Years</small></div>
+              <div class="countdown-unit"><strong data-clock="1">00</strong><small>Months</small></div>
+              <div class="countdown-unit"><strong data-clock="2">00</strong><small>Days</small></div>
             </div>
-          </div>
-
-          <div class="home-meta-row">
-            <p class="since">Since <time class="anniversary-date"></time></p>
-            <button id="setup-prompt" class="text-chip" type="button" data-open="settings" hidden><span data-icon="spark"></span> Personalise</button>
+            <div class="countdown-foot">
+              <div class="countdown-live" aria-hidden="true">
+                <strong data-clock="3">00</strong><span>:</span><strong data-clock="4">00</strong><span>:</span><strong class="sec-val" data-clock="5">00</strong>
+              </div>
+              <p class="since">Since <time class="anniversary-date"></time></p>
+            </div>
           </div>
         </div>
 

@@ -699,6 +699,7 @@ function refreshTogetherPhotos() {
     slides.push(slide);
   }
   homeTrack.replaceChildren(...slides);
+  homeTrack.classList.toggle("is-single", slides.length <= 1);
 
   homeDots.replaceChildren();
   if (slides.length > 1) {
@@ -801,12 +802,9 @@ function updateClock() {
     if (previousParts[index] !== values[index]) {
       digit.textContent = String(values[index]).padStart(2, "0");
       if (index === 5 && !motion.matches) {
-        const secPill = digit.closest(".clock-sec");
-        if (secPill) {
-          secPill.classList.remove("tick");
-          void secPill.offsetWidth;
-          secPill.classList.add("tick");
-        }
+        digit.classList.remove("tick");
+        void digit.offsetWidth;
+        digit.classList.add("tick");
       }
     }
   });
@@ -842,7 +840,8 @@ function refreshHome() {
   const date = $(".anniversary-date");
   date.dateTime = state.anniversary;
   date.textContent = dateLabel({ mode: "day", value: state.anniversary });
-  $("#setup-prompt").hidden = Boolean(state.personalised);
+  const setupPrompt = $("#setup-prompt");
+  if (setupPrompt) setupPrompt.hidden = Boolean(state.personalised);
   refreshEntranceBackdrop();
   refreshTogetherPhotos();
   updateClock();
@@ -2214,7 +2213,7 @@ function applyTheme() {
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
-  $('meta[name="theme-color"]').content = theme === "dark" ? "#1a1217" : "#f6f0eb";
+  $('meta[name="theme-color"]').content = theme === "dark" ? "#181116" : "#f6f0eb";
   const iconSrc = theme === "dark" ? "assets/icon-dark-180.png" : "assets/icon-light-180.png";
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
