@@ -16,7 +16,28 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <div class="app-shell">
+  <section class="entrance" id="entrance" aria-labelledby="entrance-title">
+    <form id="entrance-form" class="entrance-card">
+      <span class="entrance-mark" data-icon="brand"></span>
+      <h1 id="entrance-title">All Our Days</h1>
+      <p>Every little thing that made us, us.</p>
+      <div class="memory-filters entrance-modes" role="group" aria-label="Unlock method">
+        <span class="sliding-pill" aria-hidden="true"></span>
+        <button type="button" data-unlock-mode="passcode" aria-pressed="true">Passcode</button>
+        <button type="button" data-unlock-mode="date" aria-pressed="false">Our date</button>
+      </div>
+      <label id="entrance-code-label">Enter our date as eight digits
+        <input id="entrance-code" type="password" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" placeholder="DDMMYYYY" autocomplete="off" required>
+      </label>
+      <label id="entrance-date-label" hidden>When did our story start?
+        <input id="entrance-date" type="date" disabled>
+      </label>
+      <p id="entrance-error" class="inline-error" role="alert"></p>
+      <button class="primary" id="unlock-app" type="submit" disabled>Open our story <span data-icon="heart"></span></button>
+    </form>
+  </section>
+
+  <div class="app-shell" id="app-shell" hidden inert>
     <header class="topbar">
       <a class="brand" href="#" aria-label="All Our Days home">
         <span class="brand-icon" data-icon="brand"></span><span>All Our Days</span>
@@ -29,10 +50,14 @@
 
     <main>
       <section id="home" class="home" aria-labelledby="home-title">
-        <div class="hero-art" aria-hidden="true">
-          <div class="hero-photo hero-photo-back"><img src="assets/ferry.jpg" alt=""></div>
-          <div class="hero-photo hero-photo-front" id="home-photo"><img src="assets/december.jpg" alt=""></div>
-          <div class="hero-light"></div>
+        <div class="hero-art">
+          <div class="hero-light" aria-hidden="true"></div>
+          <div id="home-photos" class="motion-track home-photos" tabindex="0" role="region" aria-label="Together photos"></div>
+          <nav class="carousel-controls home-controls" aria-label="Together photo controls">
+            <button class="icon-button" type="button" data-home-step="-1" aria-label="Previous Together photo" data-icon="chevron-left"></button>
+            <span id="home-photo-position" aria-live="polite"></span>
+            <button class="icon-button" type="button" data-home-step="1" aria-label="Next Together photo" data-icon="chevron-right"></button>
+          </nav>
         </div>
         <div class="hero-content">
           <div class="hero-names">Sajid &amp; Flaka</div>
@@ -48,7 +73,7 @@
             <span class="clock-fraction"><strong data-clock="6">000</strong><small>Milliseconds</small></span>
           </div>
           <p class="since">Since <time class="anniversary-date"></time></p>
-          <a href="#memories" class="primary hero-link">Memories <span data-icon="arrow-right"></span></a>
+          <a href="#memories" class="primary hero-link">Relive our memories <span data-icon="arrow-right"></span></a>
         </div>
       </section>
 
@@ -61,14 +86,21 @@
           </div>
         </header>
         <div class="timeline-toolbar">
-          <div class="memory-filters" role="group" aria-label="Filter memories">
+          <div class="memory-filters" id="memory-filters" role="group" aria-label="Filter memories">
+            <span class="sliding-pill" aria-hidden="true"></span>
             <button type="button" data-filter="all" aria-pressed="true">All</button>
             <button type="button" data-filter="photo" aria-pressed="false">Photos</button>
             <button type="button" data-filter="letter" aria-pressed="false">Letters</button>
           </div>
           <label class="year-jump">Jump to year <select id="year-jump" aria-label="Jump to year"><option value="">All years</option></select></label>
         </div>
-        <div id="memory-timeline" class="memory-timeline"></div>
+        <div id="memory-timeline" class="motion-track memory-timeline" role="region" aria-label="Swipe between memories" tabindex="0"></div>
+        <nav class="carousel-controls timeline-controls" aria-label="Memory controls">
+          <button class="icon-button" type="button" data-memory-step="-1" aria-label="Newer memory" data-icon="chevron-left"></button>
+          <span id="memory-position" aria-live="polite"></span>
+          <button class="icon-button" type="button" data-memory-step="1" aria-label="Older memory" data-icon="chevron-right"></button>
+        </nav>
+        <div id="timeline-empty" class="timeline-empty" hidden></div>
       </section>
     </main>
   </div>
@@ -120,7 +152,7 @@
         <button id="show-photos" type="button" class="text-button" hidden>Add photos to this letter</button>
         <div id="photo-list" class="photo-list"></div>
         <label class="photo-picker"><span data-icon="image"></span> Add photos<input id="photos" type="file" accept="image/*" multiple></label>
-        <label>Title<input id="memory-input-title" maxlength="100" required placeholder="Give this memory a name"></label>
+        <label>Title<input id="memory-input-title" maxlength="100" required placeholder="A title you’ll remember"></label>
         <fieldset>
           <legend>When was it?</legend>
           <div class="precision">
@@ -131,7 +163,7 @@
           </div>
           <div id="date-fields" class="date-fields"></div>
         </fieldset>
-        <label><span id="story-label">Story</span> <span id="story-optional" class="optional">optional</span><textarea id="memory-input-story" maxlength="3000" rows="4" placeholder="What do you remember?"></textarea></label>
+        <label><span id="story-label">Story</span> <span id="story-optional" class="optional">optional</span><textarea id="memory-input-story" maxlength="3000" rows="4" placeholder="What made it worth keeping?"></textarea></label>
         <details id="memory-extras" class="memory-extras">
           <summary>More details</summary>
           <div class="extras-body">
@@ -163,6 +195,7 @@
         <p class="settings-note">Beta · Memories and photos are saved in this browser.</p>
         <label>Anniversary<input id="settings-date" type="date" required></label>
         <label>Default contributor<select id="settings-author"><option>Sajid</option><option>Flaka</option></select></label>
+        <button type="button" class="text-button" data-action="lock">Lock journal</button>
         <button id="clear-samples" class="text-button danger" type="button">Remove fictional samples</button>
         <p class="inline-error" id="settings-error" role="alert"></p>
       </div>

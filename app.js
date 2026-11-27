@@ -181,50 +181,197 @@ let previousParts = [];
 const clockDigits = [...document.querySelectorAll("[data-clock]")];
 const dayMs = 86_400_000;
 
-function renderTimeline() {
-  const timeline = $("#memory-timeline");
-  const yearPicker = $("#year-jump");
-  const memories = [...state.memories].sort((a, b) => sortValue(b) - sortValue(a));
-  const groups = new Map();
-  for (const memory of memories) {
-    if (filter !== "all" && memoryKind(memory) !== filter) continue;
-    const [memoryYear] = dateParts(memory.date);
-    if (!groups.has(memoryYear)) groups.set(memoryYear, []);
-    groups.get(memoryYear).push(memory);
+function carousel(track, onSelect) {
+  let index = -1;
+  let stride = 0;
+  let frame = 0;
+  let styled = new Set();
+
+  function paint(position) {
+    if (motion.matches) return;
+    const closest = Math.round(position);
+    const nearby = new Set();
+    for (const offset of [-1, 0, 1]) {
+      const slide = track.children[closest + offset];
+      if (!slide) continue;
+      const surface = slide.firstElementChild;
+      const delta = Math.max(-1, Math.min(1, closest + offset - position));
+      const distance = Math.abs(delta);
+      surface.style.setProperty("--pull", `${delta * -9}px`);
+      surface.style.setProperty("--lift", `${distance * 11}px`);
+      surface.style.setProperty("--settle", String(1 - distance * .045));
+      surface.style.setProperty("--presence", String(1 - distance * .22));
+      nearby.add(surface);
+    }
+    for (const surface of styled) {
+      if (!nearby.has(surface)) surface.removeAttribute("style");
+    }
+    styled = nearby;
   }
-  yearPicker.replaceChildren(new Option("Choose a year", ""));
-  yearPicker.disabled = !groups.size;
-  const chapters = [];
-  for (const [memoryYear, records] of groups) {
-    const chapter = element("section", "timeline-chapter");
-    const heading = element("h2", "chapter-year", memoryYear);
-    heading.id = "year-" + memoryYear;
-    heading.tabIndex = -1;
-    chapter.setAttribute("aria-labelledby", heading.id);
-    const list = element("ol", "timeline-entries");
-    list.append(...records.map(renderMemory));
-    chapter.append(heading, list);
-    chapters.push(chapter);
-    yearPicker.add(new Option(memoryYear, memoryYear));
+
+  function select(next, force = false) {
+    if (!track.children[next] || (!force && next === index)) return;
+    const previous = track.children[index];
+    if (!force && previous) {
+      if (previous.contains(document.activeElement)) track.focus({ preventScroll: true });
+      previous.inert = true;
+    }
+    index = next;
+    track.children[index].inert = false;
+    for (const offset of [-1, 0, 1]) {
+      const image = track.children[index + offset]?.querySelector("img");
+      if (image) image.loading = "eager";
+    }
+    onSelect(index, track.children.length);
   }
-  if (!chapters.length) {
-    const empty = element("div", "timeline-empty");
-    const message = filter === "all" ? "No memories yet" : filter === "photo" ? "No photo memories yet" : "No letters yet";
-    const add = element("button", "primary", "Add memory");
-    add.type = "button";
-    add.dataset.action = "add";
-    empty.append(element("h2", "", message), add);
-    chapters.push(empty);
+
+  function readPosition() {
+    frame = 0;
+    if (!stride) return;
+    const position = Math.max(0, Math.min(track.children.length - 1, track.scrollLeft / stride));
+    paint(position);
+    select(Math.round(position));
   }
-  timeline.replaceChildren(...chapters);
-  document.querySelectorAll("[data-filter]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+
+  function move(to, animate = true) {
+    if (!track.children[to]) return;
+    if (animate && !motion.matches && stride && track.clientWidth) {
+      track.scrollTo({ left: to * stride, behavior: "smooth" });
+      return;
+    }
+    track.scrollTo({ left: to * stride, behavior: "instant" });
+    select(to);
+    paint(to);
+  }
+
+  function measure() {
+    if (!track.clientWidth) return;
+    const first = track.children[0];
+    const second = track.children[1];
+    const nextStride = second ? second.offsetLeft - first.offsetLeft : track.clientWidth;
+    if (nextStride === stride) return;
+    stride = nextStride;
+    move(index, false);
+  }
+
+  new ResizeObserver(measure).observe(track);
+  track.addEventListener("scroll", () => {
+    if (!frame) frame = requestAnimationFrame(readPosition);
+  }, { passive: true });
+  track.addEventListener("keydown", (event) => {
+    const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (!offset || event.metaKey || event.altKey || event.ctrlKey) return;
+    event.preventDefault();
+    move(index + offset);
+  });
+  return {
+    move,
+    step: (amount) => move(index + amount),
+    reset(to = 0) {
+      index = -1;
+      stride = 0;
+      styled.clear();
+      for (const slide of track.children) slide.inert = true;
+      measure();
+      if (track.children[to]) move(to, false);
+      else onSelect(-1, 0);
+    }
+  };
+}
+
+function updateCarouselControls(prefix, index, total, status) {
+  const controls = $(`.${prefix}-controls`);
+  controls.hidden = total < 2;
+  controls.firstElementChild.disabled = index <= 0;
+  controls.lastElementChild.disabled = index >= total - 1;
+  status.textContent = total ? `${index + 1} of ${total}` : "";
+}
+
+const timeline = $("#memory-timeline");
+const homeTrack = $("#home-photos");
+const memoryCarousel = carousel(timeline, (index, total) => {
+  updateCarouselControls("timeline", index, total, $("#memory-position"));
+});
+const homeCarousel = carousel(homeTrack, (index, total) => {
+  updateCarouselControls("home", index, total, $("#home-photo-position"));
+});
+
+function slideChoice(group, buttons, value, attribute) {
+  buttons.forEach((button, index) => {
+    const isSelected = button.dataset[attribute] === value;
+    button.setAttribute("aria-pressed", String(isSelected));
+    if (isSelected) group.style.setProperty("--choice", index);
   });
 }
 
+function renderTimeline(targetId, animateFrom) {
+  const picker = $("#year-jump");
+  const visible = [...state.memories].sort((a, b) => sortValue(b) - sortValue(a))
+    .filter((memory) => filter === "all" || memoryKind(memory) === filter);
+  const years = new Set(visible.map((memory) => dateParts(memory.date)[0]));
+  picker.replaceChildren(new Option("Choose a year", ""), ...[...years].map((year) => new Option(year, year)));
+  picker.disabled = !years.size;
+
+  const empty = $("#timeline-empty");
+  empty.hidden = Boolean(visible.length);
+  timeline.hidden = !visible.length;
+  if (!visible.length) {
+    const titles = { all: "Our story is waiting", photo: "A picture worth keeping?", letter: "Put a little love into words" };
+    const add = element("button", "primary", "Add a memory");
+    add.type = "button";
+    add.dataset.action = "add";
+    empty.replaceChildren(element("h2", "", titles[filter]), add);
+  }
+  timeline.replaceChildren(...visible.map(renderMemory));
+  memoryCarousel.reset(Math.max(0, visible.findIndex(({ id }) => id === targetId)));
+  slideChoice($("#memory-filters"), [...document.querySelectorAll("[data-filter]")], filter, "filter");
+  if (animateFrom && !motion.matches && visible.length) {
+    timeline.getAnimations().forEach((animation) => animation.cancel());
+    timeline.animate([
+      { opacity: .5, transform: `translateX(${animateFrom * 20}px)` },
+      { opacity: 1, transform: "none" }
+    ], { duration: 310, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
+}
+
+function refreshTogetherPhotos() {
+  const ordered = [...state.memories].sort((a, b) => {
+    if (a.id === "our-beginning") return -1;
+    if (b.id === "our-beginning") return 1;
+    return sortValue(b) - sortValue(a);
+  });
+  const seen = new Set();
+  const slides = [];
+  for (const memory of ordered) {
+    for (const src of memoryPhotos(memory)) {
+      if (seen.has(imageSource(src))) continue;
+      seen.add(imageSource(src));
+      const slide = element("figure", "home-frame");
+      const print = element("div", "home-print motion-surface");
+      const image = displayImage(src, "", "lazy");
+      image.alt = memory.title;
+      print.append(image, element("span", "home-caption", memory.sample ? memory.title + " · Sample" : memory.title));
+      slide.append(print);
+      slides.push(slide);
+    }
+  }
+  if (!slides.length) {
+    const slide = element("div", "home-frame");
+    const print = element("div", "home-print home-placeholder motion-surface");
+    print.append(withIcon(element("span"), "heart"), element("p", "", "Our photos go here"));
+    slide.append(print);
+    slides.push(slide);
+  }
+  homeTrack.replaceChildren(...slides);
+  homeCarousel.reset();
+}
+
 function renderMemory(memory) {
-  const card = element("li", "timeline-entry");
+  const card = element("article", "timeline-entry");
   card.dataset.memoryId = memory.id;
+  card.dataset.year = dateParts(memory.date)[0];
+  card.setAttribute("aria-label", memory.title);
+  const surface = element("div", "memory-surface motion-surface");
   const button = element("button", "memory-card");
   button.type = "button";
   button.dataset.readMemory = memory.id;
@@ -243,10 +390,14 @@ function renderMemory(memory) {
   text.append(time, element("strong", "memory-title", memory.title));
   const place = placeFor(memory);
   if (place) text.append(element("span", "memory-place", place.name));
-  if (memory.story) text.append(element("span", "memory-excerpt", memory.story));
   text.append(element("span", "memory-byline", memory.sample ? memory.author + " · Sample" : memory.author));
   button.append(cover, text, withIcon(element("span", "memory-open"), "arrow-right"));
-  card.append(button);
+  surface.append(button);
+  if (memory.story) {
+    const story = element("p", "inline-story", memory.story);
+    surface.append(story);
+  }
+  card.append(surface);
   return card;
 }
 
@@ -257,10 +408,7 @@ function refreshHome() {
   const date = $(".anniversary-date");
   date.dateTime = state.anniversary;
   date.textContent = dateLabel({ mode: "day", value: state.anniversary });
-  const beginning = state.memories.find(({ id }) => id === "our-beginning");
-  const source = imageSource((beginning && memoryPhotos(beginning)[0]) ?? photo("december"));
-  const heroPhoto = $("#home-photo img");
-  if (heroPhoto.getAttribute("src") !== source) heroPhoto.src = source;
+  refreshTogetherPhotos();
   updateClock();
 }
 
@@ -296,7 +444,7 @@ function updateClock() {
 
 function syncClock() {
   cancelAnimationFrame(clockFrame);
-  if ($("#home").hidden || document.hidden) return;
+  if ($("#app-shell").hidden || $("#home").hidden || document.hidden) return;
   let lastUpdate = -Infinity;
   function tick(frameTime) {
     if (frameTime - lastUpdate >= 30) {
@@ -322,10 +470,11 @@ function showCurrentPage(focus = false) {
 window.addEventListener("hashchange", () => showCurrentPage(true));
 document.addEventListener("visibilitychange", syncClock);
 $("#year-jump").addEventListener("change", (event) => {
-  const heading = document.getElementById("year-" + event.target.value);
-  if (!heading) return;
-  heading.focus({ preventScroll: true });
-  heading.scrollIntoView({ behavior: motion.matches ? "instant" : "smooth" });
+  const index = [...timeline.children].findIndex((card) => card.dataset.year === event.target.value);
+  if (index >= 0) {
+    memoryCarousel.move(index, false);
+    timeline.focus({ preventScroll: true });
+  }
   event.target.value = "";
 });
 
@@ -487,6 +636,7 @@ function editorDate(mode) {
 }
 
 function openEditor(memory, format = "photo") {
+  editor.classList.remove("slide-over");
   editingId = memory?.id ?? null;
   letterDraft = memory ? memoryKind(memory) === "letter" : format === "letter";
   draftPhotos = memory ? [...memoryPhotos(memory)] : [];
@@ -520,7 +670,7 @@ function renderEditorFormat() {
   $("#story-label").textContent = letterDraft ? "Your letter" : "Story";
   $("#story-optional").hidden = letterDraft && !editingId;
   $("#memory-input-story").required = letterDraft && !editingId;
-  $("#memory-input-story").placeholder = letterDraft ? "Dear…" : "What do you remember?";
+  $("#memory-input-story").placeholder = letterDraft ? "Dear…" : "What made it worth keeping?";
   renderDraftPhotos();
 }
 
@@ -810,8 +960,20 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.open === "settings") {
     openSettings();
   } else if (button.dataset.filter) {
-    filter = button.dataset.filter;
-    renderTimeline();
+    const choices = ["all", "photo", "letter"];
+    const direction = choices.indexOf(button.dataset.filter) - choices.indexOf(filter);
+    if (direction) {
+      filter = button.dataset.filter;
+      renderTimeline(null, Math.sign(direction));
+    }
+  } else if (button.dataset.homeStep) {
+    homeCarousel.step(Number(button.dataset.homeStep));
+  } else if (button.dataset.memoryStep) {
+    memoryCarousel.step(Number(button.dataset.memoryStep));
+  } else if (button.dataset.unlockMode) {
+    setUnlockMode(button.dataset.unlockMode);
+  } else if (button.dataset.action === "lock") {
+    lockJournal();
   } else if (button.dataset.readMemory) {
     openMemory(button.dataset.readMemory);
   } else if (button.dataset.action === "add") {
@@ -819,6 +981,7 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.compose) {
     compose.close();
     openEditor(null, button.dataset.compose);
+    editor.classList.add("slide-over");
   } else if (button.dataset.placePin) {
     selectMapPlace(button.dataset.placePin);
   } else if (button.dataset.placeMemory) {
@@ -916,10 +1079,8 @@ form.addEventListener("submit", async (event) => {
     if (reader.open) reader.close();
     filter = "all";
     refreshHome();
-    renderTimeline();
-    const savedCard = [...document.querySelectorAll("[data-memory-id]")].find((entry) => entry.dataset.memoryId === record.id);
-    savedCard?.querySelector("button").focus({ preventScroll: true });
-    savedCard?.scrollIntoView({ block: "nearest" });
+    renderTimeline(record.id);
+    timeline.querySelector(":scope > :not([inert]) button")?.focus({ preventScroll: true });
     notify(record.photos.length ? "Memory saved" : "Letter saved");
   } catch {
     $("#editor-error").textContent = "This browser couldn’t save the memory. Your draft is still here.";
@@ -980,6 +1141,61 @@ $("#clear-samples").addEventListener("click", async () => {
   }
 });
 
+const entrance = $("#entrance");
+const entranceForm = $("#entrance-form");
+const entranceCode = $("#entrance-code");
+const entranceDate = $("#entrance-date");
+let unlockMode = "passcode";
+
+function setUnlockMode(mode) {
+  unlockMode = mode;
+  const useDate = mode === "date";
+  entranceCode.disabled = entranceCode.parentElement.hidden = useDate;
+  entranceDate.disabled = entranceDate.parentElement.hidden = !useDate;
+  entranceDate.required = useDate;
+  $("#entrance-error").textContent = "";
+  slideChoice($(".entrance-modes"), [...entrance.querySelectorAll("[data-unlock-mode]")], mode, "unlockMode");
+}
+
+function lockJournal() {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  const shell = $("#app-shell");
+  shell.inert = shell.hidden = true;
+  entranceForm.reset();
+  setUnlockMode("passcode");
+  entrance.hidden = false;
+  entranceCode.focus({ preventScroll: true });
+  syncClock();
+}
+
+entranceForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const [year, month, day] = ANNIVERSARY.split("-");
+  const correct = unlockMode === "date"
+    ? entranceDate.value === ANNIVERSARY
+    : entranceCode.value === day + month + year;
+  if (!correct) {
+    $("#entrance-error").textContent = "That date didn’t open the journal. Try again.";
+    (unlockMode === "date" ? entranceDate : entranceCode).focus();
+    return;
+  }
+  entranceForm.reset();
+  $("#entrance-error").textContent = "";
+  entrance.hidden = true;
+  const shell = $("#app-shell");
+  shell.hidden = shell.inert = false;
+  if (!motion.matches) {
+    shell.animate([{ opacity: 0, transform: "translateY(13px)" }, { opacity: 1, transform: "none" }], {
+      duration: 380, easing: "cubic-bezier(.22,1,.36,1)"
+    });
+  }
+  showCurrentPage(true);
+});
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) lockJournal();
+});
+
 async function start() {
   try {
     database = await connectDatabase();
@@ -990,6 +1206,7 @@ async function start() {
   refreshHome();
   renderTimeline();
   showCurrentPage();
+  $("#unlock-app").disabled = false;
 }
 
 start();
