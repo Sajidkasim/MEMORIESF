@@ -12,6 +12,7 @@ const icons = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   edit: '<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11Z"/>',
+  letter: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6M4 17l5-5m11 5-5-5"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 16-5-5-8 10"/>'
 };
 
@@ -27,15 +28,15 @@ const MAX_PHOTOS = 6;
 const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const $ = (selector) => document.querySelector(selector);
-const chapter = $("#chapter");
+const deck = $("#memory-deck");
+deck.tabIndex = 0;
 const yearGrid = $("#year-grid");
-const rail = $("#desktop-years");
 const reader = $("#reader-dialog");
 const editor = $("#editor-dialog");
 const settings = $("#settings-dialog");
 const yearDialog = $("#years-dialog");
 const form = $("#memory-form");
-const yearScroll = new Map();
+const compose = $("#compose-dialog");
 
 function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -82,7 +83,9 @@ let dateDrafts;
 let activePrecision;
 let busy = false;
 let photoTask = null;
-let yearAnimation;
+let entries = [];
+let activeIndex = -1;
+let letterDraft = false;
 let toastTimer;
 
 function connectDatabase() {
@@ -150,27 +153,20 @@ function memoryCount(yearNumber) {
 }
 
 function renderYearLists() {
-  for (const [yearNumber, row, cell] of yearButtons) {
+  for (const [yearNumber, cell] of yearButtons) {
     const count = memoryCount(yearNumber);
-    row.setAttribute("aria-current", String(yearNumber === year));
-    row.lastChild.textContent = count || "";
     cell.setAttribute("aria-current", String(yearNumber === year));
     cell.lastChild.textContent = countLabel(count);
   }
 }
 
 const yearButtons = YEARS.map((yearNumber) => {
-  const row = element("button", "rail-year");
-  row.type = "button";
-  row.dataset.year = yearNumber;
-  row.append(element("span", "year-dot"), element("span", "", yearNumber), element("span", "rail-count"));
-  rail.append(row);
   const cell = element("button", "year-cell");
   cell.type = "button";
   cell.dataset.year = yearNumber;
   cell.append(element("span", "", yearNumber), element("small"));
   yearGrid.append(cell);
-  return [yearNumber, row, cell];
+  return [yearNumber, cell];
 });
 
 function withIcon(node, name) {
@@ -187,77 +183,231 @@ function displayImage(src, className = "", loading = "eager") {
   return img;
 }
 
-function renderCard(memory, featured = false) {
-  const card = element("button", featured ? "hero" : "memory-card");
-  card.type = "button";
-  card.dataset.memory = memory.id;
-  const label = dateLabel(memory.date);
-  const author = memory.sample ? `${memory.author} · Sample` : memory.author;
-  const title = element("span", featured ? "hero-title" : "card-title", memory.title);
-  if (featured) {
-    if (memory.photos.length) card.append(displayImage(memory.photos[0]));
-    card.append(element("span", "meta", label), title, element("span", "hero-byline", author), withIcon(element("span", "hero-indicator"), "expand"));
-    return card;
-  }
-  const cover = memory.photos.length
-    ? displayImage(memory.photos[0], "card-image", "lazy")
-    : withIcon(element("span", "card-image placeholder"), "book");
-  const copy = element("span", "card-text");
-  copy.append(title, element("span", "meta", `${label} · ${author}`));
-  card.append(cover, copy);
-  return card;
+function memoryPhotos(memory) {
+  return memory.sample && memory.id === "coffee" ? [] : memory.photos;
 }
 
-function renderChapter() {
-  const memories = state.memories
-    .filter((memory) => dateParts(memory.date)[0] === year)
-    .sort((a, b) => sortValue(b) - sortValue(a));
-  const beginning = memories.find((memory) => memory.id === "our-beginning");
-  $("#year-title").textContent = year;
-  $("#mobile-year").innerHTML = `${year} ${icon("chevron-down")}`;
-  $("#year-summary").textContent = beginning ? `${countLabel(memories.length)} · Where it began` : countLabel(memories.length);
-  $("#anniversary-date").textContent = dateLabel({ mode: "day", value: state.anniversary });
-  document.querySelectorAll("[data-year-step]").forEach((button) => {
-    button.disabled = !YEARS.includes(year + Number(button.dataset.yearStep));
+function memoryKind(memory) {
+  return memoryPhotos(memory).length ? "photo" : "letter";
+}
+
+function renderLetterArt() {
+  const art = element("span", "letter-art");
+  art.setAttribute("aria-hidden", "true");
+  const paper = element("span", "letter-paper");
+  paper.append(element("span", "letter-handwriting", "With love,"), element("span", "letter-lines"));
+  const envelope = element("span", "letter-envelope");
+  const seal = withIcon(element("span", "letter-seal"), "heart");
+  art.append(paper, envelope, seal);
+  return art;
+}
+
+function coverButton(label, iconName) {
+  const button = withIcon(element("button", "cover-icon"), iconName);
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  return button;
+}
+
+function renderMemory(memory) {
+  const slide = element("article", "memory-slide");
+  slide.setAttribute("aria-label", memory.title);
+  const photos = memoryPhotos(memory);
+  const letter = !photos.length;
+  const cover = element("div", letter ? "memory-cover letter-cover" : "memory-cover photo-cover");
+  if (letter) cover.append(renderLetterArt());
+  else cover.append(displayImage(photos[0], "cover-photo", "lazy"));
+
+  const type = element("span", "cover-kind");
+  type.append(withIcon(element("span"), letter ? "letter" : "image"), document.createTextNode(letter ? "Letter" : "Photo memory"));
+  cover.append(type);
+  if (!letter) {
+    const gallery = coverButton(`View photos for ${memory.title}`, "expand");
+    gallery.addEventListener("click", () => openMemory(memory.id));
+    cover.append(gallery);
+  }
+
+  const heading = element("div", "cover-heading");
+  heading.append(
+    element("time", "cover-date", dateLabel(memory.date)),
+    element("h3", "", memory.title),
+    element("span", "cover-byline", memory.sample ? `From ${memory.author} · Sample` : `From ${memory.author}`)
+  );
+  cover.append(heading);
+
+  const details = element("section", letter ? "memory-details letter-details" : "memory-details");
+  const bar = element("div", "detail-bar");
+  const label = letter ? "Read the letter" : "Read the story";
+  const read = element("button", "read-button", label);
+  read.type = "button";
+  read.append(withIcon(element("span"), "chevron-down"));
+  const edit = element("button", "edit-button");
+  edit.type = "button";
+  edit.append(withIcon(element("span"), "edit"), document.createTextNode("Edit"));
+  edit.setAttribute("aria-label", `Edit ${memory.title}`);
+  edit.addEventListener("click", () => openEditor(memory));
+  bar.append(read, edit);
+  const body = element("div", "memory-copy");
+  body.tabIndex = -1;
+  if (memory.story) body.append(element("p", "", memory.story));
+  else body.append(element("p", "empty-story", letter ? "This letter has no text yet." : "There’s no story for this memory yet."));
+  body.append(element("p", "signature", `— ${memory.author}`));
+  if (!letter && !memory.sample && photos.some((src) => src.startsWith("assets/"))) {
+    body.append(element("p", "empty-story", "Illustrative photo"));
+  }
+  read.addEventListener("click", () => {
+    // Bring the story into this card's own scrollport without moving the deck.
+    const top = details.offsetTop - 8;
+    body.focus({ preventScroll: true });
+    slide.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
   });
-  renderYearLists();
-  chapter.replaceChildren();
-  if (!memories.length) {
-    const empty = element("section", "empty");
-    const add = element("button", "primary", `Add a ${year} memory`);
-    add.type = "button";
-    add.dataset.action = "add";
-    empty.append(withIcon(element("span"), "book"), element("h2", "", "A blank page"), element("p", "", "Add the first memory from this year."), add);
-    chapter.append(empty);
-    return;
-  }
-  const first = beginning ?? memories[0];
-  chapter.append(renderCard(first, true));
-  const others = memories.filter((memory) => memory !== first);
-  if (others.length) {
-    const grid = element("div", "memory-grid");
-    grid.append(...others.map((memory) => renderCard(memory)));
-    chapter.append(element("h2", "chapter-subhead", `More from ${year}`), grid);
-  }
+  details.append(bar, body);
+  slide.append(cover, details);
+  return slide;
 }
 
-function changeYear(next, restorePosition = true) {
-  if (!YEARS.includes(next) || next === year) return;
-  const previous = year;
-  yearScroll.set(previous, window.scrollY);
-  year = next;
-  try { sessionStorage.setItem("evermore-year", String(next)); } catch {}
-  renderChapter();
-  window.scrollTo({ top: restorePosition ? yearScroll.get(next) ?? 0 : 0, behavior: "instant" });
-  if (!motion.matches) {
-    yearAnimation?.cancel();
-    const start = Math.abs(next - previous) === 1 ? `translateX(${Math.sign(next - previous) * 17}px)` : "translateY(5px)";
-    yearAnimation = chapter.animate([{ opacity: .38, transform: start }, { opacity: 1, transform: "none" }], {
-      duration: 280,
-      easing: "cubic-bezier(.22,1,.36,1)"
+function renderEmpty(yearNumber) {
+  const slide = element("article", "memory-slide");
+  slide.setAttribute("aria-label", `${yearNumber} has no memories yet`);
+  const cover = element("div", "memory-cover empty-cover");
+  const add = element("button", "primary", `Add a ${yearNumber} memory`);
+  add.type = "button";
+  add.dataset.action = "add";
+  cover.append(withIcon(element("span", "empty-icon"), "letter"), element("h3", "", `A blank page for ${yearNumber}`), add);
+  slide.append(cover);
+  return slide;
+}
+
+function entryYear(entry) {
+  return entry.memory ? dateParts(entry.memory.date)[0] : entry.year;
+}
+
+function renderFilmstrip() {
+  const filmstrip = $("#filmstrip");
+  const count = Math.min(7, entries.length);
+  const start = Math.max(0, Math.min(activeIndex - 3, entries.length - count));
+  // Keep the buttons in place during swipes through the same visible range.
+  const key = `${start}:${count}`;
+  if (filmstrip.dataset.range !== key) {
+    filmstrip.dataset.range = key;
+    filmstrip.replaceChildren();
+    entries.slice(start, start + count).forEach(({ memory, year: entryYearNumber }, offset) => {
+      const thumb = element("button", "film-thumb");
+      thumb.type = "button";
+      thumb.dataset.frame = start + offset;
+      thumb.setAttribute("aria-label", memory?.title ?? `Empty ${entryYearNumber} chapter`);
+      const photos = memory ? memoryPhotos(memory) : [];
+      if (photos.length) thumb.append(displayImage(photos[0]));
+      else thumb.append(withIcon(element("span"), "letter"));
+      filmstrip.append(thumb);
     });
   }
+  for (const thumb of filmstrip.children) {
+    thumb.setAttribute("aria-current", String(Number(thumb.dataset.frame) === activeIndex));
+  }
 }
+
+function setActive(index) {
+  if (index === activeIndex || !entries[index]) return;
+  const previous = deck.children[activeIndex];
+  const current = deck.children[index];
+  if (previous?.contains(document.activeElement)) {
+    // A hidden card should never retain keyboard focus.
+    deck.focus({ preventScroll: true });
+  }
+  if (previous) previous.inert = true;
+  current.inert = false;
+  activeIndex = index;
+  const entry = entries[index];
+  year = entryYear(entry);
+  try {
+    sessionStorage.setItem("evermore-year", String(year));
+    sessionStorage.setItem("evermore-memory", entry.memory?.id ?? "");
+  } catch {}
+
+  $("#dock-year").innerHTML = `${year} ${icon("chevron-down")}`;
+  $("#dock-year").setAttribute("aria-label", `${year}, choose a year`);
+  const total = state.memories.length;
+  $("#deck-position").textContent = entry.memory
+    ? `${index + 1 - entries.slice(0, index).filter((item) => !item.memory).length} of ${total}`
+    : "No memories yet";
+  document.querySelectorAll("[data-step]").forEach((button) => {
+    button.disabled = !entries[index + Number(button.dataset.step)];
+  });
+  renderYearLists();
+  renderFilmstrip();
+}
+
+function scrollToEntry(index, animate = false) {
+  const slide = deck.children[index];
+  if (!slide) return;
+  const left = slide.offsetLeft - deck.firstElementChild.offsetLeft;
+  if (animate && !motion.matches) {
+    deck.scrollTo({ left, behavior: "smooth" });
+  } else {
+    deck.scrollTo({ left, behavior: "instant" });
+    setActive(index);
+  }
+}
+
+function renderDeck(targetYear = year, targetId = entries[activeIndex]?.memory?.id) {
+  const memories = [...state.memories].sort((a, b) => sortValue(b) - sortValue(a));
+  entries = memories.map((memory) => ({ memory }));
+  let index = targetId ? entries.findIndex((entry) => entry.memory.id === targetId) : -1;
+  if (index < 0) index = entries.findIndex((entry) => entryYear(entry) === targetYear);
+  if (index < 0) {
+    const nextOlder = entries.findIndex((entry) => entryYear(entry) < targetYear);
+    index = nextOlder < 0 ? entries.length : nextOlder;
+    entries.splice(index, 0, { year: targetYear });
+  }
+
+  activeIndex = -1;
+  $("#filmstrip").removeAttribute("data-range");
+  deck.replaceChildren(...entries.map(({ memory, year: entryYearNumber }) => {
+    const slide = memory ? renderMemory(memory) : renderEmpty(entryYearNumber);
+    slide.inert = true;
+    return slide;
+  }));
+  document.querySelectorAll(".anniversary-date").forEach((date) => {
+    date.dateTime = state.anniversary;
+    date.textContent = dateLabel({ mode: "day", value: state.anniversary });
+  });
+  scrollToEntry(index);
+}
+
+function jumpToYear(targetYear, targetId) {
+  const index = entries.findIndex((entry) => targetId
+    ? entry.memory?.id === targetId
+    : entryYear(entry) === targetYear);
+  if (index >= 0) scrollToEntry(index);
+  else renderDeck(targetYear, targetId ?? null);
+}
+
+let scrollFrame = 0;
+deck.addEventListener("scroll", () => {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    if (deck.children.length < 2) return;
+    const step = deck.children[1].offsetLeft - deck.children[0].offsetLeft;
+    if (step > 0) setActive(Math.round(deck.scrollLeft / step));
+  });
+}, { passive: true });
+
+let deckWidth = 0;
+new ResizeObserver(() => {
+  if (deck.clientWidth === deckWidth) return;
+  deckWidth = deck.clientWidth;
+  scrollToEntry(activeIndex);
+}).observe(deck);
+
+deck.addEventListener("keydown", (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const direction = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+  if (!direction || !entries[activeIndex + direction]) return;
+  event.preventDefault();
+  scrollToEntry(activeIndex + direction, true);
+});
 
 function openMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id);
@@ -362,11 +512,14 @@ function defaultDate(inYear) {
   return inYear === CURRENT_YEAR ? { mode: "day", value: nowDate() } : { mode: "year", year: inYear };
 }
 
-function openEditor(memory) {
+function openEditor(memory, format = "photo") {
   editingId = memory?.id ?? null;
-  draftPhotos = [...(memory?.photos ?? [])];
+  letterDraft = memory ? memoryKind(memory) === "letter" : format === "letter";
+  draftPhotos = memory ? [...memoryPhotos(memory)] : [];
   form.reset();
-  $("#editor-heading").textContent = editingId ? "Edit memory" : "Add a memory";
+  $("#editor-heading").textContent = letterDraft
+    ? (editingId ? "Edit letter" : "Write a letter")
+    : (editingId ? "Edit memory" : "Add a photo memory");
   $("#memory-input-title").value = memory?.title ?? "";
   $("#memory-input-story").value = memory?.story ?? "";
   const authorField = $("#memory-input-author");
@@ -380,10 +533,27 @@ function openEditor(memory) {
   activePrecision = date.mode;
   form.elements.precision.value = date.mode;
   renderDateFields(date);
-  renderDraftPhotos();
+  renderEditorFormat();
   editor.showModal();
   editor.scrollTop = 0;
 }
+
+function renderEditorFormat() {
+  $("#letter-intro").hidden = !letterDraft;
+  $("#show-photos").hidden = !letterDraft || !editingId;
+  $("#story-label").textContent = letterDraft ? "Your letter" : "Story";
+  $("#story-optional").hidden = letterDraft && !editingId;
+  $("#memory-input-story").required = letterDraft && !editingId;
+  $("#memory-input-story").placeholder = letterDraft ? "Dear…" : "What do you remember?";
+  renderDraftPhotos();
+}
+
+$("#show-photos").addEventListener("click", () => {
+  letterDraft = false;
+  $("#editor-heading").textContent = "Edit memory";
+  renderEditorFormat();
+  $("#photos").focus();
+});
 
 function renderDraftPhotos() {
   const container = $("#photo-list");
@@ -401,7 +571,7 @@ function renderDraftPhotos() {
     thumb.append(displayImage(src), remove);
     container.append(thumb);
   });
-  $("#photos").parentElement.hidden = draftPhotos.length >= MAX_PHOTOS;
+  $("#photos").parentElement.hidden = letterDraft || draftPhotos.length >= MAX_PHOTOS;
 }
 
 async function processPhoto(file) {
@@ -449,11 +619,9 @@ function setBusy(value) {
 
 document.querySelectorAll("[data-icon]").forEach((node) => withIcon(node, node.dataset.icon));
 
-let suppressClickUntil = 0;
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
-  if (performance.now() < suppressClickUntil && (button.closest(".chapter-intro, .mobile-year-switch") || button.classList.contains("hero"))) return;
   if (button.hasAttribute("data-close")) {
     if (!busy && !photoTask) button.closest("dialog").close();
   } else if (button.dataset.open === "years") {
@@ -461,21 +629,23 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.open === "settings") {
     openSettings();
   } else if (button.dataset.year) {
-    if (yearDialog.open) yearDialog.close();
-    changeYear(Number(button.dataset.year));
-  } else if (button.dataset.yearStep) {
-    changeYear(year + Number(button.dataset.yearStep));
+    yearDialog.close();
+    jumpToYear(Number(button.dataset.year));
+  } else if (button.dataset.step) {
+    scrollToEntry(activeIndex + Number(button.dataset.step), true);
+  } else if (button.dataset.frame !== undefined) {
+    const index = Number(button.dataset.frame);
+    scrollToEntry(index, Math.abs(index - activeIndex) === 1);
   } else if (button.dataset.action === "add") {
-    openEditor();
-  } else if (button.dataset.memory) {
-    openMemory(button.dataset.memory);
+    compose.showModal();
+  } else if (button.dataset.compose) {
+    compose.close();
+    openEditor(null, button.dataset.compose);
+  } else if (button.dataset.action === "anniversary") {
+    const beginning = state.memories.find((entry) => entry.id === "our-beginning");
+    const beginningYear = beginning ? dateParts(beginning.date)[0] : Number(state.anniversary.slice(0, 4));
+    jumpToYear(beginningYear, beginning?.id);
   }
-});
-
-$("#anniversary").addEventListener("click", () => {
-  const beginning = state.memories.find((entry) => entry.id === "our-beginning");
-  changeYear(beginning ? dateParts(beginning.date)[0] : Number(state.anniversary.slice(0, 4)));
-  if (beginning) openMemory(beginning.id);
 });
 
 $("#edit-memory").addEventListener("click", () => openEditor(selectedMemory));
@@ -483,25 +653,6 @@ document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("cancel", (event) => {
     if (busy || photoTask) event.preventDefault();
   });
-});
-
-let pointerStart = null;
-document.addEventListener("pointerdown", (event) => {
-  if (event.pointerType === "mouse" || !event.isPrimary) return;
-  if (!event.target.closest(".chapter-intro, .hero, .mobile-year-switch")) return;
-  if (event.clientX < 18 || event.clientX > innerWidth - 18) return;
-  pointerStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
-});
-document.addEventListener("pointercancel", () => { pointerStart = null; });
-document.addEventListener("pointerup", (event) => {
-  if (pointerStart?.id !== event.pointerId) return;
-  const x = event.clientX - pointerStart.x;
-  const y = event.clientY - pointerStart.y;
-  pointerStart = null;
-  if (Math.abs(x) >= 48 && Math.abs(x) > Math.abs(y) * 1.45) {
-    suppressClickUntil = performance.now() + 320;
-    changeYear(year - Math.sign(x));
-  }
 });
 
 form.addEventListener("change", (event) => {
@@ -553,10 +704,16 @@ form.addEventListener("submit", async (event) => {
     $("#memory-input-title").focus();
     return;
   }
+  const story = $("#memory-input-story").value.trim();
+  if (letterDraft && !editingId && !story) {
+    $("#editor-error").textContent = "Write a few words for this letter.";
+    $("#memory-input-story").focus();
+    return;
+  }
   const record = {
     id: editingId ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (number) => number.toString(16)).join("-"),
     title,
-    story: $("#memory-input-story").value.trim(),
+    story,
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
     photos: [...draftPhotos],
@@ -570,10 +727,8 @@ form.addEventListener("submit", async (event) => {
     }));
     editor.close();
     if (reader.open) reader.close();
-    const targetYear = dateParts(record.date)[0];
-    if (targetYear === year) renderChapter();
-    else changeYear(targetYear, false);
-    notify("Memory saved");
+    renderDeck(dateParts(record.date)[0], record.id);
+    notify(record.photos.length ? "Memory saved" : "Letter saved");
   } catch {
     $("#editor-error").textContent = "This browser couldn’t save the memory. Your draft is still here.";
   } finally {
@@ -588,7 +743,7 @@ $("#delete-memory").addEventListener("click", async () => {
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
     editor.close();
     if (reader.open) reader.close();
-    renderChapter();
+    renderDeck();
     notify("Memory deleted");
   } catch {
     $("#editor-error").textContent = "The memory couldn’t be deleted.";
@@ -606,7 +761,7 @@ $("#settings-form").addEventListener("submit", async (event) => {
     const author = $("#settings-author").value;
     await persist((latest) => ({ ...latest, anniversary, author }));
     settings.close();
-    renderChapter();
+    renderDeck();
     notify("Settings saved");
   } catch {
     $("#settings-error").textContent = "This browser couldn’t save your settings.";
@@ -621,7 +776,7 @@ $("#clear-samples").addEventListener("click", async () => {
   try {
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => !entry.sample) }));
     settings.close();
-    renderChapter();
+    renderDeck();
     notify("Sample memories removed");
   } catch {
     $("#settings-error").textContent = "The sample memories couldn’t be removed.";
@@ -637,11 +792,13 @@ async function start() {
   } catch {
     notify("Browser storage is unavailable. Saving is disabled.");
   }
+  let lastMemory;
   try {
+    lastMemory = sessionStorage.getItem("evermore-memory");
     const lastYear = Number(sessionStorage.getItem("evermore-year"));
     if (YEARS.includes(lastYear)) year = lastYear;
   } catch {}
-  renderChapter();
+  renderDeck(year, lastMemory);
 }
 
 start();

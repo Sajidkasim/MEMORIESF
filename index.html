@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f9f6ef">
+  <meta name="theme-color" content="#21191f">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="description" content="Evermore, a photo journal for two.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/evermore.svg" type="image/svg+xml">
@@ -16,61 +16,63 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <aside class="sidebar" aria-label="Browse by year">
-      <div class="brand">
-        <span class="brand-icon" data-icon="brand" aria-hidden="true"></span>
-        <div><p class="brand-name">Evermore</p><p class="brand-byline">Sajid &amp; Flaka</p></div>
-      </div>
-      <div class="sidebar-years">
-        <h2>Your years</h2>
-        <nav id="desktop-years" class="year-rail" aria-label="Years"></nav>
-      </div>
-      <button class="anniversary" id="anniversary" type="button">
-        <span class="anniversary-icon" data-icon="heart"></span>
-        <span><strong>Where it began</strong><small id="anniversary-date"></small></span>
-        <span data-icon="chevron-right"></span>
+    <aside class="side-note" aria-label="About our timeline">
+      <span class="note-heart" data-icon="brand"></span>
+      <p>I’d choose you<br>in every chapter.</p>
+      <button class="anniversary" type="button" data-action="anniversary">
+        <span data-icon="heart"></span>
+        <span><strong>Where it began</strong><time class="anniversary-date"></time></span>
       </button>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <div class="topbar-label"><span data-icon="book"></span> Our timeline</div>
-        <div class="brand mobile-brand">
-          <span class="brand-icon" data-icon="brand" aria-hidden="true"></span>
-          <div><p class="brand-name">Evermore</p><p class="brand-byline">Sajid &amp; Flaka</p></div>
+        <div class="brand">
+          <span class="brand-icon" data-icon="brand"></span>
+          <div><h1>Evermore</h1><p>Sajid &amp; Flaka</p></div>
         </div>
         <div class="topbar-actions">
-          <button class="icon-button settings-button" type="button" data-open="settings" aria-label="Vault settings" title="Vault settings" data-icon="settings"></button>
-          <button class="primary desktop-add" type="button" data-action="add"><span data-icon="plus"></span> Add memory</button>
+          <button class="icon-button" type="button" data-action="anniversary" aria-label="Where it began" title="Where it began" data-icon="heart"></button>
+          <button class="icon-button" type="button" data-open="settings" aria-label="Vault settings" title="Vault settings" data-icon="settings"></button>
         </div>
       </header>
-      <div class="chapter-content">
-        <section class="chapter-intro" aria-labelledby="year-title">
-          <div>
-            <div class="chapter-heading">
-              <h1 id="year-title"></h1>
-              <button class="chapter-picker icon-button" type="button" data-open="years" aria-label="Choose a year" data-icon="chevron-down"></button>
-            </div>
-            <p id="year-summary"></p>
+
+      <section class="timeline" aria-labelledby="timeline-title">
+        <div class="timeline-head">
+          <h2 id="timeline-title">Our memories</h2>
+          <span id="deck-position" aria-live="polite"></span>
+        </div>
+        <div class="memory-deck" id="memory-deck" aria-label="Memory cards"></div>
+        <div class="filmstrip" id="filmstrip" aria-label="Nearby memories"></div>
+      </section>
+
+      <footer class="dock">
+        <p class="mobile-note">My favourite days are the ones with you.</p>
+        <nav class="dock-controls" aria-label="Timeline controls">
+          <div class="browse-controls" id="browse-controls">
+            <button type="button" data-step="-1" aria-label="Newer memory" data-icon="chevron-left"></button>
+            <button id="dock-year" type="button" data-open="years"></button>
+            <button type="button" data-step="1" aria-label="Older memory" data-icon="chevron-right"></button>
           </div>
-          <div class="chapter-arrows" aria-label="Change year">
-            <button class="icon-button" type="button" data-year-step="-1" aria-label="Previous year" data-icon="chevron-left"></button>
-            <button class="icon-button" type="button" data-year-step="1" aria-label="Next year" data-icon="chevron-right"></button>
-          </div>
-        </section>
-        <div id="chapter" class="chapter" aria-label="Chapter memories"></div>
-      </div>
+          <button class="primary" type="button" data-action="add"><span data-icon="plus"></span> Add memory</button>
+        </nav>
+      </footer>
     </main>
 
-    <nav class="mobile-dock" aria-label="Timeline controls">
-      <div class="mobile-year-switch">
-        <button type="button" data-year-step="-1" aria-label="Previous year" data-icon="chevron-left"></button>
-        <button id="mobile-year" type="button" data-open="years" aria-label="Choose a year"></button>
-        <button type="button" data-year-step="1" aria-label="Next year" data-icon="chevron-right"></button>
-      </div>
-      <button class="primary" type="button" data-action="add"><span data-icon="plus"></span> Add memory</button>
-    </nav>
+    <aside class="side-note second-note" aria-label="A love note">
+      <p>My favourite days<br>are the ones with you.</p>
+    </aside>
   </div>
+
+  <dialog id="compose-dialog" class="sheet compose" aria-labelledby="compose-heading">
+    <div class="sheet-inner">
+      <header class="sheet-head"><h2 id="compose-heading">Add a memory</h2><button type="button" data-close class="icon-button" aria-label="Close memory options" data-icon="close"></button></header>
+      <div class="compose-options">
+        <button type="button" data-compose="photo"><span data-icon="image"></span><span><strong>Photo memory</strong><small>Photos and the story behind them</small></span></button>
+        <button type="button" data-compose="letter"><span data-icon="letter"></span><span><strong>Write a letter</strong><small>A memory in your own words</small></span></button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="years-dialog" class="sheet" aria-labelledby="years-heading">
     <div class="sheet-inner">
@@ -99,6 +101,8 @@
     <form id="memory-form" class="sheet-inner">
       <header class="sheet-head"><h2 id="editor-heading">Add a memory</h2><button type="button" data-close class="icon-button" aria-label="Close editor" data-icon="close"></button></header>
       <div class="form-body">
+        <p id="letter-intro" class="settings-note" hidden>A little piece of our story, in your words.</p>
+        <button id="show-photos" type="button" class="text-button" hidden>Add photos to this letter</button>
         <div id="photo-list" class="photo-list"></div>
         <label class="photo-picker"><span data-icon="image"></span> Add photos<input id="photos" type="file" accept="image/*" multiple></label>
         <label>Title<input id="memory-input-title" maxlength="100" required placeholder="Give this memory a name"></label>
@@ -112,7 +116,7 @@
           </div>
           <div id="date-fields" class="date-fields"></div>
         </fieldset>
-        <label>Story <span class="optional">optional</span><textarea id="memory-input-story" maxlength="3000" rows="4" placeholder="What do you remember?"></textarea></label>
+        <label><span id="story-label">Story</span> <span id="story-optional" class="optional">optional</span><textarea id="memory-input-story" maxlength="3000" rows="4" placeholder="What do you remember?"></textarea></label>
         <label>Added by<select id="memory-input-author"><option>Sajid</option><option>Flaka</option></select></label>
         <p class="inline-error" id="editor-error" role="alert"></p>
       </div>

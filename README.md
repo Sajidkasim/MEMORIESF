@@ -1,6 +1,6 @@
 # Evermore
 
-An iPhone-first yearbook prototype for Sajid and Flaka. Swipe the chapter heading or lead memory sideways to change years, scroll vertically within the chapter, and tap the year to jump.
+An iPhone-first memory journal for Sajid and Flaka. Swipe sideways to move between individual memories or scroll down inside a card to read its story. The year picker jumps across the timeline. Choose Photo memory or Write a letter when adding an entry. Entries without photos appear as letters.
 
 ## Run locally
 
