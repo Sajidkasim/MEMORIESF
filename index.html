@@ -3,88 +3,85 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f8edf1">
+  <meta name="theme-color" content="#f7f2ee">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="description" content="Evermore, a photo journal for two.">
+  <meta name="description" content="All Our Days, a photo journal for two.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/evermore.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
-  <title>Evermore · Our timeline</title>
+  <title>All Our Days</title>
   <script src="assets/world-land.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <aside class="side-note" aria-label="About our timeline">
-      <span class="note-heart" data-icon="brand"></span>
-      <p>I’d choose you<br>in every chapter.</p>
-      <button class="anniversary" type="button" data-action="anniversary">
-        <span data-icon="heart"></span>
-        <span><strong>Together since</strong><time class="anniversary-date"></time></span>
-      </button>
-    </aside>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="All Our Days home">
+        <span class="brand-icon" data-icon="brand"></span><span>All Our Days</span>
+      </a>
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch theme" data-icon="moon"></button>
+        <button class="icon-button" type="button" data-open="settings" aria-label="Settings" data-icon="settings"></button>
+      </div>
+    </header>
 
-    <main class="main">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-icon" data-icon="brand"></span>
-          <div><h1>Evermore</h1><p>Sajid &amp; Flaka</p></div>
+    <main>
+      <section id="home" class="home" aria-labelledby="home-title">
+        <div class="hero-art" aria-hidden="true">
+          <div class="hero-photo hero-photo-back"><img src="assets/ferry.jpg" alt=""></div>
+          <div class="hero-photo hero-photo-front" id="home-photo"><img src="assets/december.jpg" alt=""></div>
+          <div class="hero-light"></div>
         </div>
-        <div class="topbar-actions">
-          <button class="icon-button" type="button" data-action="anniversary" aria-label="Together for" title="Together for" data-icon="heart"></button>
-          <button class="icon-button" type="button" data-open="map" aria-label="Our places" title="Our places" data-icon="pin"></button>
-          <button class="icon-button" type="button" data-open="settings" aria-label="Vault settings" title="Vault settings" data-icon="settings"></button>
+        <div class="hero-content">
+          <div class="hero-names">Sajid &amp; Flaka</div>
+          <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
+          <p id="timer-summary" class="sr-only"></p>
+          <div class="relationship-clock" aria-hidden="true">
+            <span><strong data-clock="0">00</strong><small>Years</small></span>
+            <span><strong data-clock="1">00</strong><small>Months</small></span>
+            <span><strong data-clock="2">00</strong><small>Days</small></span>
+            <span><strong data-clock="3">00</strong><small>Hours</small></span>
+            <span><strong data-clock="4">00</strong><small>Minutes</small></span>
+            <span><strong data-clock="5">00</strong><small>Seconds</small></span>
+            <span class="clock-fraction"><strong data-clock="6">000</strong><small>Milliseconds</small></span>
+          </div>
+          <p class="since">Since <time class="anniversary-date"></time></p>
+          <a href="#memories" class="primary hero-link">Memories <span data-icon="arrow-right"></span></a>
         </div>
-      </header>
-
-      <section class="timeline" aria-labelledby="timeline-title">
-        <div class="timeline-head">
-          <h2 id="timeline-title">Our memories</h2>
-          <span id="deck-position" aria-live="polite"></span>
-        </div>
-        <div class="memory-deck" id="memory-deck" aria-label="Memory cards"></div>
-        <div class="filmstrip" id="filmstrip" aria-label="Nearby memories"></div>
       </section>
 
-      <footer class="dock">
-        <p class="mobile-note">My favourite days are the ones with you.</p>
-        <nav class="dock-controls" aria-label="Timeline controls">
-          <div class="browse-controls" id="browse-controls">
-            <button type="button" data-step="-1" aria-label="Newer memory" data-icon="chevron-left"></button>
-            <button id="dock-year" type="button" data-open="years"></button>
-            <button type="button" data-step="1" aria-label="Older memory" data-icon="chevron-right"></button>
+      <section id="memories" class="timeline" aria-labelledby="timeline-title" hidden>
+        <header class="timeline-head">
+          <div><a href="#" class="home-link"><span data-icon="chevron-left"></span> Home</a><h1 id="timeline-title" tabindex="-1">Our memories</h1></div>
+          <div class="timeline-actions">
+            <button class="subtle" type="button" data-open="map"><span data-icon="pin"></span> Our places</button>
+            <button class="primary" type="button" data-action="add"><span data-icon="plus"></span> Add memory</button>
           </div>
-          <button class="primary" type="button" data-action="add"><span data-icon="plus"></span> Add memory</button>
-        </nav>
-      </footer>
+        </header>
+        <div class="timeline-toolbar">
+          <div class="memory-filters" role="group" aria-label="Filter memories">
+            <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="photo" aria-pressed="false">Photos</button>
+            <button type="button" data-filter="letter" aria-pressed="false">Letters</button>
+          </div>
+          <label class="year-jump">Jump to year <select id="year-jump" aria-label="Jump to year"><option value="">All years</option></select></label>
+        </div>
+        <div id="memory-timeline" class="memory-timeline"></div>
+      </section>
     </main>
-
-    <aside class="side-note second-note" aria-label="A love note">
-      <p>My favourite days<br>are the ones with you.</p>
-    </aside>
   </div>
-
-  <dialog id="together-dialog" class="together" aria-labelledby="together-heading">
-    <div id="together-photo"></div>
-    <button class="icon-button glass-close" type="button" data-close aria-label="Close Together for" data-icon="close"></button>
-    <div class="together-panel">
-      <h2 id="together-heading">Together for</h2>
-      <div id="together-duration" class="together-duration"></div>
-      <time class="anniversary-date"></time>
-      <button type="button" class="primary" data-action="first-memory">Read our first memory</button>
-    </div>
-  </dialog>
 
   <dialog id="map-dialog" class="sheet map-sheet" aria-labelledby="map-heading">
     <header class="sheet-head"><h2 id="map-heading">Our places</h2><button type="button" data-close class="icon-button" aria-label="Close map" data-icon="close"></button></header>
     <div class="map-body">
       <div class="map-stage">
-        <svg id="places-map" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path></svg>
+        <svg id="places-map" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path><path id="map-route"></path></svg>
         <div id="map-pins" aria-label="Map pins"></div>
       </div>
       <div class="map-toolbar"><p id="map-summary"></p><button type="button" id="map-zoom" class="subtle">World view</button></div>
+      <div id="selected-place" class="selected-place" hidden></div>
       <div id="place-list" class="place-list"></div>
     </div>
   </dialog>
@@ -96,14 +93,6 @@
         <button type="button" data-compose="photo"><span data-icon="image"></span><span><strong>Photo memory</strong><small>Photos and the story behind them</small></span></button>
         <button type="button" data-compose="letter"><span data-icon="letter"></span><span><strong>Write a letter</strong><small>A memory in your own words</small></span></button>
       </div>
-    </div>
-  </dialog>
-
-  <dialog id="years-dialog" class="sheet" aria-labelledby="years-heading">
-    <div class="sheet-inner">
-      <header class="sheet-head"><h2 id="years-heading">Choose a year</h2><button type="button" data-close class="icon-button" aria-label="Close year index" data-icon="close"></button></header>
-      <button type="button" class="year-beginning" data-action="year-beginning"><span data-icon="heart"></span> 2013 · Where it began</button>
-      <div id="year-grid" class="year-grid"></div>
     </div>
   </dialog>
 
@@ -169,7 +158,7 @@
 
   <dialog id="settings-dialog" class="sheet" aria-labelledby="settings-heading">
     <form id="settings-form" class="sheet-inner">
-      <header class="sheet-head"><h2 id="settings-heading">Vault settings</h2><button type="button" data-close class="icon-button" aria-label="Close settings" data-icon="close"></button></header>
+      <header class="sheet-head"><h2 id="settings-heading">Settings</h2><button type="button" data-close class="icon-button" aria-label="Close settings" data-icon="close"></button></header>
       <div class="form-body">
         <p class="settings-note">Beta · Memories and photos are saved in this browser.</p>
         <label>Anniversary<input id="settings-date" type="date" required></label>

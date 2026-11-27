@@ -1,6 +1,6 @@
-# Evermore
+# All Our Days
 
-An iPhone-first memory journal for Sajid and Flaka. Swipe sideways to move between individual memories or scroll down inside a card to read its story. The year picker jumps across the timeline. Choose Photo memory or Write a letter when adding an entry. Entries without photos appear as letters.
+An iPhone-first memory journal for two. The home screen shows time together from the saved anniversary, measured from midnight in the device's local time. Open Memories to browse the timeline, swipe through a photo gallery, write a letter, or open Our places. The theme follows the device until you choose light or dark.
 
 ## Run locally
 
@@ -18,6 +18,6 @@ Memory entries, processed photo uploads, and settings are stored in IndexedDB in
 
 For the shared release, add two authenticated accounts, server-enforced membership, and private image storage before uploading personal material to a deployed instance. The beta has no sign-in, cross-device sync, or reminder delivery.
 
-## Beta 3 details
+## Our places
 
-**Together for** uses the anniversary and the calendar date on the device. **Our places** uses an offline world map from Natural Earth. Choose a suggested place in the memory editor or add coordinates for a custom pin. You can also save a place name by itself. The map, fonts and timer require no external API.
+**Our places** uses an offline world map from Natural Earth. Choose a suggested place in the memory editor or add coordinates for a custom pin. You can also save a place name by itself. The map, fonts and timer require no external API.
