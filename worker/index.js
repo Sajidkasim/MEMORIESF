@@ -8,8 +8,6 @@ const SESSION_COOKIE = "memories_sf_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const RATE_LIMIT_MAX_FAILURES = 10;
 const MAX_JSON_BYTES = 256 * 1024;
 const MAX_FULL_PHOTO_BYTES = 5 * 1024 * 1024;
 const MAX_THUMB_PHOTO_BYTES = 1 * 1024 * 1024;
@@ -616,14 +614,6 @@ async function handleApi(request, env, url) {
     const userId = String(body.userId || "").toLowerCase();
     if (!VALID_USERS.has(userId)) throw new ResponseError(400, "Choose Sajid or Flaka");
 
-    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
-    const now = Date.now();
-    const attempt = await env.DB.prepare("SELECT failures, window_start FROM auth_attempts WHERE ip = ?").bind(clientIp).first();
-    const inWindow = attempt && (now - new Date(attempt.window_start).getTime()) < RATE_LIMIT_WINDOW_MS;
-    if (inWindow && attempt.failures >= RATE_LIMIT_MAX_FAILURES) {
-      throw new ResponseError(429, "Too many tries. Please wait 15 minutes and try again.");
-    }
-
     const settingsRow = await env.DB.prepare("SELECT anniversary FROM vault_settings WHERE id = 1").first();
     const saved = settingsRow?.anniversary || "2013-12-06";
     const [year, month, day] = saved.split("-");
@@ -634,15 +624,9 @@ async function handleApi(request, env, url) {
     const expectedBytes = await sha256Bytes(expectedCode);
     const inputBytes = await sha256Bytes(rawInput === saved ? expectedCode : digits);
     if (!equalBytes(expectedBytes, inputBytes)) {
-      const nextFailures = inWindow ? attempt.failures + 1 : 1;
-      const windowStart = inWindow ? attempt.window_start : new Date(now).toISOString();
-      await env.DB.prepare(
-        "INSERT OR REPLACE INTO auth_attempts (ip, failures, window_start) VALUES (?, ?, ?)"
-      ).bind(clientIp, nextFailures, windowStart).run();
       throw new ResponseError(401, "That date didn’t open the vault. Try again.");
     }
 
-    await env.DB.prepare("DELETE FROM auth_attempts WHERE ip = ?").bind(clientIp).run();
     const userRow = await env.DB.prepare("SELECT id, display_name FROM users WHERE id = ?").bind(userId).first();
     const cookie = await createSession(env, userId, url);
     console.log(JSON.stringify({ event: "passcode_login", userId }));
