@@ -1187,7 +1187,7 @@ function syncYearStripActive(animate = false) {
   });
   if (activePill && !$("#memories").hidden && strip.clientWidth) {
     const targetLeft = activePill.offsetLeft - (strip.clientWidth - activePill.offsetWidth) / 2;
-    glideScrollLeft(strip, targetLeft, animate ? 220 : 0);
+    glideScrollLeft(strip, targetLeft, animate ? 380 : 0);
   }
 }
 
@@ -1223,12 +1223,8 @@ function addLetterCover(media, title) {
   bg.setAttribute("class", "letter-hearts-bg");
   bg.setAttribute("viewBox", "0 0 360 200");
   bg.setAttribute("aria-hidden", "true");
-  bg.innerHTML = `<defs>
-    <radialGradient id="lh-glow-1" cx="42%" cy="38%" r="58%"><stop offset="0%" stop-color="#f3a6ba" stop-opacity="0.34"/><stop offset="60%" stop-color="#b24a6e" stop-opacity="0.16"/><stop offset="100%" stop-color="#5d2138" stop-opacity="0"/></radialGradient>
-    <radialGradient id="lh-glow-2" cx="58%" cy="46%" r="56%"><stop offset="0%" stop-color="#f7b9cb" stop-opacity="0.3"/><stop offset="62%" stop-color="#a24276" stop-opacity="0.14"/><stop offset="100%" stop-color="#3a1426" stop-opacity="0"/></radialGradient>
-  </defs>
-  <g transform="translate(46 6) scale(6.4)"><path fill="url(#lh-glow-1)" stroke="rgba(255,220,232,0.16)" stroke-width="0.28" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>
-  <g transform="translate(148 34) scale(5.4)"><path fill="url(#lh-glow-2)" stroke="rgba(255,220,232,0.14)" stroke-width="0.3" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>`;
+  bg.innerHTML = `<g transform="translate(46 6) scale(6.4)"><path class="heart-a" stroke-width="0.28" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>
+  <g transform="translate(148 34) scale(5.4)"><path class="heart-b" stroke-width="0.3" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>`;
 
   const label = element("span", "letter-cover-title", title);
   label.setAttribute("aria-hidden", "true");
@@ -1388,7 +1384,7 @@ function animateChapterCards(chapterEl) {
   const cards = chapterEl.querySelectorAll(".memory-item");
   cards.forEach((card, i) => {
     card.classList.remove("is-cascading");
-    card.style.setProperty("--stagger", `${Math.min(i, 7) * 34}ms`);
+    card.style.setProperty("--stagger", `${Math.min(i, 7) * 52}ms`);
   });
   void chapterEl.offsetWidth;
   cards.forEach((card) => card.classList.add("is-cascading"));
@@ -1417,10 +1413,10 @@ function scrollToYear(year, animate = true, fromScrub = false) {
         inner.getAnimations().forEach((a) => a.cancel());
         inner.animate(
           [
-            { opacity: 0.6, transform: `translate3d(${dir * 16}px, 0, 0)` },
-            { opacity: 1, transform: "translate3d(0, 0, 0)" }
+            { opacity: 0.42, transform: `translate3d(${dir * 26}px, 0, 0) scale(0.985)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
           ],
-          { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+          { duration: 260, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
         );
       }
     }
@@ -1431,14 +1427,14 @@ function scrollToYear(year, animate = true, fromScrub = false) {
   if (distance === 0 && Math.abs(chaptersRail.scrollLeft - targetLeft) < 2) return;
   if (distance === 1) {
     isChapterGliding = true;
-    glideScrollLeft(chaptersRail, targetLeft, 240, () => {
+    glideScrollLeft(chaptersRail, targetLeft, 390, () => {
       animateChapterCards(targetChapter);
       requestAnimationFrame(() => { isChapterGliding = false; });
     });
     return;
   }
 
-  // Multi-year jump: snap straight to destination, glide chapter directionally + cascade cards
+  // Multi-year jump: snap straight to destination, glide chapter smoothly + cascade cards
   cancelGlide(chaptersRail);
   isChapterGliding = true;
   chaptersRail.scrollLeft = targetLeft;
@@ -1448,10 +1444,10 @@ function scrollToYear(year, animate = true, fromScrub = false) {
     incoming.getAnimations().forEach((a) => a.cancel());
     incoming.animate(
       [
-        { opacity: 0.28, transform: `translate3d(${direction * 30}px, 0, 0)` },
-        { opacity: 1, transform: "translate3d(0, 0, 0)" }
+        { opacity: 0, transform: `translate3d(${direction * 46}px, 0, 0) scale(0.975)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
       ],
-      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
     );
   }
   animateChapterCards(targetChapter);
@@ -1519,14 +1515,18 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     pills.forEach((pill, i) => {
       if (centerIdx < 0) {
         pill.style.removeProperty("--pill-scale");
+        pill.style.removeProperty("--pill-lift");
       } else {
         const dist = Math.abs(i - centerIdx);
-        const scale = dist === 0 ? 1.1 : dist === 1 ? 1.03 : 0.98;
+        const scale = dist === 0 ? 1.15 : dist === 1 ? 1.06 : 0.96;
+        const lift = dist === 0 ? "-3px" : dist === 1 ? "-1px" : "0px";
         pill.style.setProperty("--pill-scale", String(scale));
+        pill.style.setProperty("--pill-lift", lift);
       }
     });
   }
 
+  let tickTimer = 0;
   function scrubAtClientX(clientX) {
     if (!yearList.length) return;
     const rect = dock.getBoundingClientRect();
@@ -1548,6 +1548,9 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
       lastYear = year;
       hasUserNavigatedYear = true;
       triggerHaptic();
+      bubble.classList.add("is-tick");
+      clearTimeout(tickTimer);
+      tickTimer = setTimeout(() => bubble.classList.remove("is-tick"), 140);
       scrollToYear(year, false, true);
     }
   }
@@ -1742,7 +1745,6 @@ function openSearch(initialChip = "all") {
 const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T22:50:00Z");
 let activityFilter = "all";
 let activitySessionCutoff = 0;
-let activityShowCleared = false;
 
 function activitySeenKey() {
   return `memories-sf-activity-seen-${currentUserKey()}`;
@@ -1813,10 +1815,10 @@ function refreshActivityBadge() {
 function renderActivityList() {
   const list = $("#activity-list");
   if (!list) return;
-  const clearedMs = activityShowCleared ? 0 : getActivityClearedMs();
+  const clearedMs = getActivityClearedMs();
   const items = state.memories
     .filter((m) => !m.sample)
-    .filter((m) => !clearedMs || memoryActivityTimeMs(m) > clearedMs)
+    .filter((m) => memoryActivityTimeMs(m) > clearedMs)
     .filter((m) => {
       if (activityFilter === "sajid") return m.author === "Sajid" || m.partnerNote?.author === "Sajid";
       if (activityFilter === "flaka") return m.author === "Flaka" || m.partnerNote?.author === "Flaka";
@@ -1836,13 +1838,7 @@ function renderActivityList() {
   list.replaceChildren();
   if (!items.length) {
     const wrap = element("div", "activity-empty-wrap");
-    wrap.append(element("p", "settings-note", clearedMs ? "All caught up — new memories will appear here." : "No recent memories here yet."));
-    if (clearedMs) {
-      const showBtn = element("button", "text-button", "Show earlier memories");
-      showBtn.type = "button";
-      showBtn.id = "show-earlier-activity";
-      wrap.append(showBtn);
-    }
+    wrap.append(element("p", "settings-note", "All caught up — new memories will appear here."));
     list.append(wrap);
     return;
   }
@@ -1892,7 +1888,6 @@ function renderActivityList() {
 
 function openActivity() {
   activityFilter = "all";
-  activityShowCleared = false;
   activitySessionCutoff = getActivitySeenMs();
   try { localStorage.setItem(activitySeenKey(), new Date().toISOString()); } catch {}
   refreshActivityBadge();
@@ -1905,7 +1900,6 @@ function openActivity() {
 
 function clearActivityNotifications() {
   const nowIso = new Date().toISOString();
-  activityShowCleared = false;
   activitySessionCutoff = Date.now();
   try {
     localStorage.setItem(activityClearedKey(), nowIso);
@@ -4113,7 +4107,7 @@ let preferredTheme;
 try { preferredTheme = localStorage.getItem("all-our-days-theme"); } catch {}
 
 function applyTheme() {
-  const theme = preferredTheme ?? (systemTheme.matches ? "dark" : "light");
+  const theme = preferredTheme ?? "dark";
   document.documentElement.dataset.theme = theme;
   const toggle = $("#theme-toggle");
   const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
@@ -4417,9 +4411,6 @@ document.addEventListener("click", (event) => {
     renderActivityList();
   } else if (button.id === "clear-activity-btn") {
     clearActivityNotifications();
-  } else if (button.id === "show-earlier-activity") {
-    activityShowCleared = true;
-    renderActivityList();
   } else if (button.dataset.activityMemory) {
     closeDialog(activityDialog, true);
     const target = state.memories.find((m) => m.id === button.dataset.activityMemory);
