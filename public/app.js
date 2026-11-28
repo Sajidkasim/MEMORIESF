@@ -2881,6 +2881,7 @@ function showCurrentPage(focus = false) {
   homeEl.hidden = page !== "home";
   memEl.hidden = page !== "memories";
   weekEl.hidden = page !== "week";
+  document.body.classList.toggle("on-home", page === "home");
   updateBottomTabs(mapDialog.open ? "map" : page);
 
   const fab = $("#fab-add");
@@ -3795,22 +3796,59 @@ async function start() {
     lastTouchEnd = now;
   }, { passive: false });
 
-  // Subtle responsive parallax & tap pulse on the full-bleed Home background
+  function spawnTapHeart(x, y) {
+    const makeHeart = (size, dx, dy, delayMs) => {
+      const node = element("span", "tap-heart");
+      node.setAttribute("aria-hidden", "true");
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+      node.style.width = `${size}px`;
+      node.style.height = `${size}px`;
+      const r0 = Math.round((Math.random() - 0.5) * 20);
+      const r1 = Math.round((Math.random() - 0.5) * 14);
+      const r2 = r1 + (dx >= 0 ? 10 : -10);
+      node.style.setProperty("--dx", `${dx}px`);
+      node.style.setProperty("--dy", `${dy}px`);
+      node.style.setProperty("--r0", `${r0}deg`);
+      node.style.setProperty("--r1", `${r1}deg`);
+      node.style.setProperty("--r2", `${r2}deg`);
+      node.style.setProperty("--dur", `${1180 + Math.round(Math.random() * 240)}ms`);
+      if (delayMs) node.style.animationDelay = `${delayMs}ms`;
+      node.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></svg>';
+      homeSection.append(node);
+      const cleanup = () => node.remove();
+      node.addEventListener("animationend", cleanup, { once: true });
+      setTimeout(cleanup, 1800);
+    };
+
+    const mainSize = 20 + Math.round(Math.random() * 6);
+    const drift = Math.round((Math.random() - 0.5) * 26);
+    const fall = 46 + Math.round(Math.random() * 22);
+    makeHeart(mainSize, drift, fall, 0);
+    if (!motion.matches && Math.random() > 0.35) {
+      const side = drift >= 0 ? -1 : 1;
+      makeHeart(13 + Math.round(Math.random() * 3), side * (12 + Math.round(Math.random() * 10)), fall + 14, 70);
+    }
+  }
+
+  // Subtle responsive parallax, tap love-heart & pulse on the full-bleed Home background
   const homeSection = $("#home");
-  if (homeSection && !motion.matches) {
-    homeSection.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch") return;
-      const rect = homeSection.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const nx = (event.clientX - rect.left) / rect.width - 0.5;
-      const ny = (event.clientY - rect.top) / rect.height - 0.5;
-      homeSection.style.setProperty("--px", `${(-nx * 10).toFixed(1)}px`);
-      homeSection.style.setProperty("--py", `${(-ny * 8).toFixed(1)}px`);
-    }, { passive: true });
-    homeSection.addEventListener("pointerleave", () => {
-      homeSection.style.setProperty("--px", "0px");
-      homeSection.style.setProperty("--py", "0px");
-    });
+  if (homeSection) {
+    if (!motion.matches) {
+      homeSection.addEventListener("pointermove", (event) => {
+        if (event.pointerType === "touch") return;
+        const rect = homeSection.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const nx = (event.clientX - rect.left) / rect.width - 0.5;
+        const ny = (event.clientY - rect.top) / rect.height - 0.5;
+        homeSection.style.setProperty("--px", `${(-nx * 10).toFixed(1)}px`);
+        homeSection.style.setProperty("--py", `${(-ny * 8).toFixed(1)}px`);
+      }, { passive: true });
+      homeSection.addEventListener("pointerleave", () => {
+        homeSection.style.setProperty("--px", "0px");
+        homeSection.style.setProperty("--py", "0px");
+      });
+    }
     let tapStart = null;
     homeSection.addEventListener("pointerdown", (event) => {
       if (event.target.closest("button, a")) return;
@@ -3819,7 +3857,10 @@ async function start() {
     homeSection.addEventListener("pointerup", (event) => {
       if (!tapStart || event.target.closest("button, a")) return;
       const dist = Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y);
-      if (dist < 10 && Date.now() - tapStart.t < 320) pulseHeroCenter();
+      if (dist < 10 && Date.now() - tapStart.t < 350) {
+        spawnTapHeart(event.clientX, event.clientY);
+        pulseHeroCenter();
+      }
       tapStart = null;
     }, { passive: true });
   }

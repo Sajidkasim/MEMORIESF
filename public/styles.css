@@ -223,24 +223,56 @@ body.sheet-open .app-shell {
   padding-inline: 0;
 }
 
-/* Crisp Apple-Style Topbar (Solid Matte with Safe Breathing Room — Zero Top Blur) */
+/* Seamless Apple-Style Top Header (Transparent Floating on Home, Borderless on Subpages) */
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 6;
+  z-index: 7;
   flex: 0 0 auto;
   width: 100%;
   max-width: none;
   margin-inline: auto;
-  padding: calc(env(safe-area-inset-top) + 10px) max(var(--gutter), calc((100% - 1320px) / 2 + var(--gutter))) 10px;
+  padding: calc(env(safe-area-inset-top) + 10px) max(var(--gutter), calc((100% - 1320px) / 2 + var(--gutter))) 6px;
   min-height: calc(var(--topbar-h) + env(safe-area-inset-top));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   background: var(--bg);
-  border-bottom: 1px solid var(--line);
-  transition: background-color 280ms var(--ease), border-color 280ms var(--ease);
+  border-bottom: 0;
+  transition: background-color 280ms var(--ease);
+}
+body.on-home .topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: transparent;
+  pointer-events: none;
+}
+body.on-home .topbar > * { pointer-events: auto; }
+body.on-home .topbar .brand-icon {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+body.on-home .topbar .brand-copy strong {
+  text-shadow: 0 2px 12px color-mix(in srgb, var(--bg) 70%, transparent);
+}
+body.on-home .topbar .brand-copy small {
+  text-shadow: 0 1px 10px color-mix(in srgb, var(--bg) 75%, transparent);
+}
+body.on-home .topbar-actions .icon-button {
+  background: rgba(255, 250, 246, 0.72);
+  border-color: rgba(110, 56, 76, 0.16);
+  color: #221017;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px rgba(34, 16, 23, 0.12);
+}
+:root[data-theme="dark"] body.on-home .topbar-actions .icon-button {
+  background: rgba(24, 15, 22, 0.44);
+  border-color: rgba(255, 235, 242, 0.18);
+  color: #fff4f0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 .brand {
   display: inline-flex;
@@ -359,7 +391,7 @@ body.sheet-open .app-shell {
 .view-enter-forward { animation: slide-in-right 340ms var(--ease) both; will-change: transform, opacity; }
 .view-enter-back { animation: slide-in-left 340ms var(--ease) both; will-change: transform, opacity; }
 
-/* Full-Bleed Atmospheric Home Screen with Centered Animated Countdown */
+/* Full-Bleed Edge-to-Edge Cinematic Home Screen (100dvh, Zero Banner Seam) */
 .home {
   --px: 0px;
   --py: 0px;
@@ -369,9 +401,9 @@ body.sheet-open .app-shell {
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top));
+  min-height: 100dvh;
   overflow: hidden;
-  background: var(--bg);
+  background: #181116;
 }
 
 /* Full-Bleed Swipeable Photo Background Stage */
@@ -384,22 +416,23 @@ body.sheet-open .app-shell {
   overflow: hidden;
   isolation: isolate;
 }
+/* Cinematic Scrim: Vivid, Unwashed Photo in BOTH Light & Dark Mode */
 .hero-scrim {
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
   background:
-    linear-gradient(to bottom, var(--bg) 0%, color-mix(in srgb, var(--bg) 52%, transparent) 12%, transparent 26%),
-    linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 82%, transparent) 14%, transparent 34%),
-    radial-gradient(ellipse 84% 58% at 50% 45%, color-mix(in srgb, var(--bg) 78%, transparent) 0%, color-mix(in srgb, var(--bg) 54%, transparent) 52%, color-mix(in srgb, var(--bg) 28%, transparent) 100%);
+    linear-gradient(to bottom, rgba(246, 240, 235, 0.78) 0%, rgba(246, 240, 235, 0.34) 10%, transparent 21%),
+    linear-gradient(to top, rgba(24, 14, 21, 0.64) 0%, rgba(24, 14, 21, 0.24) 16%, transparent 32%),
+    radial-gradient(ellipse 84% 48% at 50% 47%, rgba(28, 13, 21, 0.44) 0%, rgba(28, 13, 21, 0.22) 54%, rgba(28, 13, 21, 0.14) 100%);
   transition: background 320ms var(--ease);
 }
 :root[data-theme="dark"] .hero-scrim {
   background:
-    linear-gradient(to bottom, var(--bg) 0%, rgba(24, 17, 22, 0.42) 13%, transparent 28%),
-    linear-gradient(to top, var(--bg) 0%, rgba(24, 17, 22, 0.86) 15%, transparent 38%),
-    radial-gradient(ellipse 82% 58% at 50% 45%, rgba(24, 17, 22, 0.56) 0%, rgba(24, 17, 22, 0.34) 56%, rgba(24, 17, 22, 0.62) 100%);
+    linear-gradient(to bottom, rgba(24, 17, 22, 0.68) 0%, rgba(24, 17, 22, 0.28) 12%, transparent 24%),
+    linear-gradient(to top, rgba(24, 17, 22, 0.86) 0%, rgba(24, 17, 22, 0.36) 18%, transparent 38%),
+    radial-gradient(ellipse 84% 52% at 50% 47%, rgba(24, 17, 22, 0.50) 0%, rgba(24, 17, 22, 0.28) 56%, rgba(24, 17, 22, 0.52) 100%);
 }
 .motion-track {
   display: flex;
@@ -476,7 +509,7 @@ body.sheet-open .app-shell {
   background: radial-gradient(ellipse at 50% 35%, var(--glow), transparent 68%), var(--bg);
 }
 
-/* Centered Editorial Hero Overlay */
+/* Centered Editorial Hero Overlay (Luminous Cinema Typography Over Full-Bleed Photo) */
 .hero-content {
   position: relative;
   z-index: 3;
@@ -488,13 +521,13 @@ body.sheet-open .app-shell {
   width: 100%;
   max-width: 720px;
   margin-inline: auto;
-  padding: clamp(16px, 4dvh, 42px) clamp(18px, 5vw, 32px) calc(88px + env(safe-area-inset-bottom));
+  padding: calc(var(--topbar-h) + env(safe-area-inset-top) + 12px) clamp(18px, 5vw, 32px) calc(92px + env(safe-area-inset-bottom));
   text-align: center;
   pointer-events: none;
 }
 .hero-content::before {
   content: "";
-  flex: 0.72 1 0;
+  flex: 0.78 1 0;
 }
 .hero-center-block {
   flex: 0 0 auto;
@@ -519,12 +552,12 @@ body.sheet-open .app-shell {
 .milestone-label {
   display: inline-block;
   margin-bottom: 10px;
-  color: var(--accent);
+  color: #f8bed0;
   font-size: .76rem;
   font-weight: 800;
   letter-spacing: .14em;
   text-transform: uppercase;
-  text-shadow: 0 2px 14px color-mix(in srgb, var(--bg) 92%, transparent);
+  text-shadow: 0 2px 14px rgba(18, 8, 14, 0.72);
   animation: hero-float-in 480ms var(--ease) both;
 }
 .milestone-label:empty { display: none; }
@@ -532,11 +565,11 @@ body.sheet-open .app-shell {
   margin: 0 0 18px;
   font: 700 clamp(2.9rem, 11vw, 5.4rem)/.94 var(--serif);
   letter-spacing: -.04em;
-  color: var(--ink);
-  text-shadow: 0 4px 26px color-mix(in srgb, var(--bg) 88%, transparent);
+  color: #fff8f5;
+  text-shadow: 0 4px 26px rgba(16, 7, 13, 0.65);
   animation: hero-float-in 520ms var(--ease) 55ms both;
 }
-.hero-center-block h1 em { font-weight: 700; color: var(--accent); }
+.hero-center-block h1 em { font-weight: 700; color: #f8b8cc; }
 .hero-center-block h1:focus { outline: none; }
 
 .relationship-clock {
@@ -545,7 +578,7 @@ body.sheet-open .app-shell {
   gap: 16px 8px;
   width: min(100%, 580px);
   padding-block: 18px 17px;
-  border-block: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
+  border-block: 1px solid rgba(255, 240, 246, 0.24);
   animation: hero-float-in 560ms var(--ease) 110ms both;
 }
 .relationship-clock > span {
@@ -560,19 +593,19 @@ body.sheet-open .app-shell {
   font: 700 clamp(2.15rem, 6.2vw, 3.25rem)/1 var(--serif);
   font-variant-numeric: lining-nums tabular-nums;
   letter-spacing: -.025em;
-  color: var(--ink);
-  text-shadow: 0 3px 22px color-mix(in srgb, var(--bg) 90%, transparent);
+  color: #fff8f5;
+  text-shadow: 0 3px 22px rgba(16, 7, 13, 0.68);
   will-change: transform, opacity;
 }
-.relationship-clock .clock-accent strong { color: var(--accent); }
+.relationship-clock .clock-accent strong { color: #f8b8cc; }
 .relationship-clock strong.tick { animation: digit-roll 340ms var(--ease); }
 .relationship-clock small {
-  color: var(--muted);
+  color: rgba(255, 238, 244, 0.86);
   font-size: .68rem;
   font-weight: 750;
   letter-spacing: .1em;
   text-transform: uppercase;
-  text-shadow: 0 1px 12px color-mix(in srgb, var(--bg) 92%, transparent);
+  text-shadow: 0 1px 12px rgba(16, 7, 13, 0.72);
 }
 @keyframes digit-roll {
   0% { opacity: .35; transform: translate3d(0, 7px, 0) scale(.95); }
@@ -580,13 +613,42 @@ body.sheet-open .app-shell {
 }
 .since {
   margin: 15px 0 0;
-  color: var(--ink);
-  opacity: .84;
+  color: rgba(255, 244, 240, 0.9);
   font-size: .88rem;
   font-weight: 650;
   letter-spacing: .02em;
-  text-shadow: 0 2px 14px color-mix(in srgb, var(--bg) 92%, transparent);
+  text-shadow: 0 2px 14px rgba(16, 7, 13, 0.72);
   animation: hero-float-in 580ms var(--ease) 160ms both;
+}
+
+/* Subtle Falling / Fading Tap Love Heart on Home */
+.tap-heart {
+  position: fixed;
+  z-index: 6;
+  pointer-events: none;
+  color: #f6b3c6;
+  filter: drop-shadow(0 4px 12px rgba(96, 26, 54, 0.42));
+  animation: tap-heart-fall var(--dur, 1250ms) cubic-bezier(.22, .85, .36, 1) forwards;
+  will-change: transform, opacity;
+}
+.tap-heart svg { display: block; width: 100%; height: 100%; }
+@keyframes tap-heart-fall {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.32) rotate(var(--r0, -8deg));
+  }
+  16% {
+    opacity: 0.92;
+    transform: translate(-50%, calc(-50% - 8px)) scale(1.06) rotate(var(--r1, 4deg));
+  }
+  34% {
+    opacity: 0.86;
+    transform: translate(calc(-50% + var(--dx, 8px) * 0.35), calc(-50% + 4px)) scale(0.98) rotate(var(--r1, 4deg));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx, 8px)), calc(-50% + var(--dy, 54px))) scale(0.72) rotate(var(--r2, 14deg));
+  }
 }
 
 /* Subtle Photo Caption Pill & Swipe Dots at Bottom of Home */
