@@ -639,11 +639,44 @@ function carousel(track, onSelect) {
 
 const homeTrack = $("#home-photos");
 const homeDots = $("#home-dots");
+const homePhotoPill = $("#home-photo-pill");
+let homeSlideMeta = [];
+
+function updateHomePhotoPill(index) {
+  const meta = homeSlideMeta[index];
+  if (!homePhotoPill) return;
+  if (!meta) {
+    homePhotoPill.hidden = true;
+    delete homePhotoPill.dataset.readMemory;
+    delete homePhotoPill.dataset.open;
+    delete homePhotoPill.dataset.action;
+    return;
+  }
+  $("#home-photo-caption").textContent = meta.title;
+  $("#home-photo-date").textContent = meta.date;
+  delete homePhotoPill.dataset.readMemory;
+  delete homePhotoPill.dataset.open;
+  delete homePhotoPill.dataset.action;
+  if (meta.readMemory) homePhotoPill.dataset.readMemory = meta.readMemory;
+  else if (meta.open) homePhotoPill.dataset.open = meta.open;
+  else if (meta.action) homePhotoPill.dataset.action = meta.action;
+  homePhotoPill.hidden = false;
+}
+
 const homeCarousel = carousel(homeTrack, (index, total) => {
   $("#home-photo-position").textContent = total ? `${index + 1} of ${total}` : "";
   const dots = [...homeDots.children];
   dots.forEach((dot, i) => dot.setAttribute("aria-selected", String(i === index)));
+  updateHomePhotoPill(index);
 });
+
+function pulseHeroCenter() {
+  const block = $("#hero-center-block");
+  if (!block || motion.matches) return;
+  block.classList.remove("is-pulsing");
+  void block.offsetWidth;
+  block.classList.add("is-pulsing");
+}
 
 function refreshTogetherPhotos() {
   const ordered = [...state.memories].sort((a, b) => {
@@ -653,20 +686,18 @@ function refreshTogetherPhotos() {
   });
   const seen = new Set();
   const slides = [];
+  homeSlideMeta = [];
 
   if (state.coverPhoto) {
     seen.add(state.coverPhoto);
     const slide = element("figure", "home-frame");
-    const print = element("button", "home-print");
-    print.type = "button";
-    print.dataset.open = "settings";
+    const print = element("div", "home-print");
     const image = displayImage(state.coverPhoto, "", "eager", false);
     image.alt = "Our vault cover photo";
-    const capRow = element("span", "home-caption-row");
-    capRow.append(element("span", "home-caption", "Sajid & Flaka"), element("span", "home-caption-date", `Since ${anniversaryStartYear()}`));
-    print.append(image, capRow);
+    print.append(image);
     slide.append(print);
     slides.push(slide);
+    homeSlideMeta.push({ title: "Sajid & Flaka", date: `Since ${anniversaryStartYear()}`, open: "settings" });
   }
 
   for (const memory of ordered) {
@@ -674,29 +705,21 @@ function refreshTogetherPhotos() {
       if (seen.has(ref) || slides.length >= 10) continue;
       seen.add(ref);
       const slide = element("figure", "home-frame");
-      const print = element("button", "home-print");
-      print.type = "button";
-      print.dataset.readMemory = memory.id;
+      const print = element("div", "home-print");
       const image = displayImage(ref, "", slides.length < 2 ? "eager" : "lazy", false);
       image.alt = memory.title;
-      const capRow = element("span", "home-caption-row");
-      capRow.append(
-        element("span", "home-caption", memory.title),
-        element("span", "home-caption-date", String(dateParts(memory.date)[0]))
-      );
-      print.append(image, capRow);
+      print.append(image);
       slide.append(print);
       slides.push(slide);
+      homeSlideMeta.push({ title: memory.title, date: String(dateParts(memory.date)[0]), readMemory: memory.id });
     }
   }
   if (!slides.length) {
     const slide = element("div", "home-frame");
-    const print = element("button", "home-print home-placeholder");
-    print.type = "button";
-    print.dataset.action = "add";
-    print.append(withIcon(element("span"), "heart"), element("p", "", "Tap to add your first memory"));
+    const print = element("div", "home-print home-placeholder");
     slide.append(print);
     slides.push(slide);
+    homeSlideMeta.push({ title: "Add your first photo memory", date: "+", action: "add" });
   }
   homeTrack.replaceChildren(...slides);
   homeTrack.classList.toggle("is-single", slides.length <= 1);
@@ -801,7 +824,7 @@ function updateClock() {
   clockDigits.forEach((digit, index) => {
     if (previousParts[index] !== values[index]) {
       digit.textContent = String(values[index]).padStart(2, "0");
-      if (index === 5 && !motion.matches) {
+      if (previousParts.length && !motion.matches) {
         digit.classList.remove("tick");
         void digit.offsetWidth;
         digit.classList.add("tick");
@@ -3071,5 +3094,56 @@ async function start() {
     showCurrentPage(false);
   }
 }
+
+// Prevent accidental page pinch-zoom & double-tap zoom on iPhone (keeps map pinch-zoom active)
+(() => {
+  const allowsPinch = (target) => Boolean(target?.closest?.("#leaflet-map, .gallery-frame"));
+  for (const evt of ["gesturestart", "gesturechange", "gestureend"]) {
+    document.addEventListener(evt, (event) => {
+      if (!allowsPinch(event.target)) event.preventDefault();
+    }, { passive: false });
+  }
+  document.addEventListener("touchmove", (event) => {
+    if (event.touches.length > 1 && !allowsPinch(event.target)) {
+      event.preventDefault();
+    }
+  }, { passive: false });
+  let lastTouchEnd = 0;
+  document.addEventListener("touchend", (event) => {
+    if (event.target?.closest?.("input, textarea, select, #leaflet-map, .gallery-frame")) return;
+    const now = Date.now();
+    if (now - lastTouchEnd <= 280) event.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+
+  // Subtle responsive parallax & tap pulse on the full-bleed Home background
+  const homeSection = $("#home");
+  if (homeSection && !motion.matches) {
+    homeSection.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch") return;
+      const rect = homeSection.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = (event.clientX - rect.left) / rect.width - 0.5;
+      const ny = (event.clientY - rect.top) / rect.height - 0.5;
+      homeSection.style.setProperty("--px", `${(-nx * 10).toFixed(1)}px`);
+      homeSection.style.setProperty("--py", `${(-ny * 8).toFixed(1)}px`);
+    }, { passive: true });
+    homeSection.addEventListener("pointerleave", () => {
+      homeSection.style.setProperty("--px", "0px");
+      homeSection.style.setProperty("--py", "0px");
+    });
+    let tapStart = null;
+    homeSection.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button, a")) return;
+      tapStart = { x: event.clientX, y: event.clientY, t: Date.now() };
+    }, { passive: true });
+    homeSection.addEventListener("pointerup", (event) => {
+      if (!tapStart || event.target.closest("button, a")) return;
+      const dist = Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y);
+      if (dist < 10 && Date.now() - tapStart.t < 320) pulseHeroCenter();
+      tapStart = null;
+    }, { passive: true });
+  }
+})();
 
 start();
