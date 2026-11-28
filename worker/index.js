@@ -15,6 +15,24 @@ const MAX_FULL_PHOTO_BYTES = 5 * 1024 * 1024;
 const MAX_THUMB_PHOTO_BYTES = 1 * 1024 * 1024;
 const VALID_USERS = new Set(["sajid", "flaka"]);
 const VALID_SCHEDULE_OWNERS = new Set(["sajid", "flaka", "both"]);
+const UK_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+
+function ukDayKey(input = new Date()) {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "";
+  return UK_DATE_FMT.format(d);
+}
+
+async function readTodayHearts(env, todayKey = ukDayKey()) {
+  const hearts = { sajid: 0, flaka: 0 };
+  const hRes = await env.DB.prepare("SELECT user_id, count, updated_at FROM heart_taps").all();
+  for (const row of hRes.results ?? []) {
+    if ((row.user_id === "sajid" || row.user_id === "flaka") && ukDayKey(row.updated_at) === todayKey) {
+      hearts[row.user_id] = Number(row.count) || 0;
+    }
+  }
+  return hearts;
+}
 
 /* ------------------------------------------------------------------
    Encoding, Crypto & Cookie Helpers
@@ -909,12 +927,10 @@ async function handleApi(request, env, url) {
       else scheduleTemplates.push(serializeScheduleTemplate(row, user.id));
     }
 
-    const hearts = { sajid: 0, flaka: 0 };
+    const heartsDay = ukDayKey();
+    let hearts = { sajid: 0, flaka: 0 };
     try {
-      const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
-      for (const row of hRes.results ?? []) {
-        if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
-      }
+      hearts = await readTodayHearts(env, heartsDay);
     } catch {
       // heart_taps table not migrated yet on a fresh preview DB
     }
@@ -938,25 +954,27 @@ async function handleApi(request, env, url) {
       deletedScheduleBlockIds,
       scheduleTemplates,
       deletedScheduleTemplateIds,
-      hearts
+      hearts,
+      heartsDay
     });
   }
 
-  // POST /api/hearts (increment authenticated user's tap-heart count)
+  // POST /api/hearts (increment authenticated user's daily tap-heart count; resets at UK midnight)
   if (method === "POST" && path === "/api/hearts") {
     const body = await readJsonBody(request);
     const delta = Math.max(1, Math.min(100, Math.floor(Number(body.delta) || 1)));
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const todayKey = ukDayKey(nowDate);
+    const existing = await env.DB.prepare("SELECT count, updated_at FROM heart_taps WHERE user_id = ?").bind(user.id).first();
+    const sameDay = existing && ukDayKey(existing.updated_at) === todayKey;
+    const nextCount = sameDay ? (Number(existing.count) || 0) + delta : delta;
     await env.DB.prepare(
       `INSERT INTO heart_taps (user_id, count, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET count = heart_taps.count + excluded.count, updated_at = excluded.updated_at`
-    ).bind(user.id, delta, now).run();
-    const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
-    const hearts = { sajid: 0, flaka: 0 };
-    for (const row of hRes.results ?? []) {
-      if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
-    }
-    return json({ ok: true, hearts });
+       ON CONFLICT(user_id) DO UPDATE SET count = excluded.count, updated_at = excluded.updated_at`
+    ).bind(user.id, nextCount, now).run();
+    const hearts = await readTodayHearts(env, todayKey);
+    return json({ ok: true, hearts, heartsDay: todayKey });
   }
 
   // POST /api/schedule/blocks/bulk-delete

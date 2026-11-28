@@ -126,7 +126,8 @@ function initialState() {
     personalised: false,
     scheduleBlocks: [],
     scheduleTemplates: [],
-    hearts: { sajid: 0, flaka: 0 }
+    hearts: { sajid: 0, flaka: 0 },
+    heartsDay: nowDate()
   };
 }
 
@@ -303,11 +304,17 @@ async function migrateLegacyPhotos(saved) {
     scheduleBlocks: [],
     scheduleTemplates: [],
     hearts: { sajid: 0, flaka: 0 },
+    heartsDay: nowDate(),
     ...saved,
     anniversary: DEFAULT_ANNIVERSARY,
     coverPhoto,
     memories
   };
+  if (merged.heartsDay !== nowDate()) {
+    merged.hearts = { sajid: 0, flaka: 0 };
+    merged.heartsDay = nowDate();
+    changed = true;
+  }
   if (changed) {
     await idbPut("vault", "local-vault", merged);
   }
@@ -569,6 +576,17 @@ function notify(message) {
 function setBusy(value) {
   busy = value;
   document.querySelectorAll(".form-footer button, #clear-samples, #export-backup").forEach((button) => { button.disabled = value; });
+}
+
+const isIOSDevice = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function triggerHaptic() {
+  try {
+    if (!isIOSDevice && typeof navigator.vibrate === "function") {
+      navigator.vibrate(10);
+    }
+    const hapticLabel = $("#ios-haptic-label");
+    if (hapticLabel) hapticLabel.click();
+  } catch {}
 }
 
 /* ------------------------------------------------------------------
@@ -865,6 +883,7 @@ function updateClock() {
     $("#timer-summary").textContent = elapsed ? `Together for ${summary}` : "Our anniversary is still ahead.";
     $("#home-title").innerHTML = elapsed ? "Together <em>for</em>" : "Together <em>in</em>";
     updateNextAnniversaryPill(now);
+    ensureDailyHearts();
   }
   let values;
   if (elapsed) {
@@ -947,6 +966,25 @@ function renderHeartScore(bumpingOwner = null) {
   }
 }
 
+function ensureDailyHearts() {
+  const today = nowDate();
+  if (state.heartsDay === today) return false;
+  state.hearts = { sajid: 0, flaka: 0 };
+  state.heartsDay = today;
+  pendingHeartDelta = 0;
+  clearTimeout(heartFlushTimer);
+  heartFlushTimer = 0;
+  renderHeartScore();
+  if (database) {
+    persist((latest) => ({
+      ...latest,
+      hearts: { sajid: 0, flaka: 0 },
+      heartsDay: today
+    })).catch(() => {});
+  }
+  return true;
+}
+
 let pendingHeartDelta = 0;
 let heartFlushTimer = 0;
 async function flushHeartTaps(useKeepalive = false) {
@@ -963,13 +1001,23 @@ async function flushHeartTaps(useKeepalive = false) {
       keepalive: Boolean(useKeepalive)
     });
     if (res?.hearts) {
-      await persist((latest) => ({
-        ...latest,
-        hearts: {
-          sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
-          flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
-        }
-      }));
+      const serverDay = res.heartsDay || nowDate();
+      await persist((latest) => {
+        const sameDay = latest.heartsDay === serverDay;
+        return {
+          ...latest,
+          heartsDay: serverDay,
+          hearts: sameDay
+            ? {
+                sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
+                flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
+              }
+            : {
+                sajid: Number(res.hearts.sajid) || 0,
+                flaka: Number(res.hearts.flaka) || 0
+              }
+        };
+      });
       renderHeartScore();
     }
   } catch {
@@ -978,6 +1026,8 @@ async function flushHeartTaps(useKeepalive = false) {
 }
 
 function recordHeartTap() {
+  ensureDailyHearts();
+  const today = nowDate();
   const who = currentUserKey();
   const prev = state.hearts ?? { sajid: 0, flaka: 0 };
   const next = {
@@ -985,12 +1035,14 @@ function recordHeartTap() {
     flaka: (Number(prev.flaka) || 0) + (who === "flaka" ? 1 : 0)
   };
   state.hearts = next;
+  state.heartsDay = today;
   renderHeartScore(who);
   if (database) {
     persist((latest) => {
-      const cur = latest.hearts ?? { sajid: 0, flaka: 0 };
+      const cur = latest.heartsDay === today ? (latest.hearts ?? { sajid: 0, flaka: 0 }) : { sajid: 0, flaka: 0 };
       return {
         ...latest,
+        heartsDay: today,
         hearts: {
           sajid: (Number(cur.sajid) || 0) + (who === "sajid" ? 1 : 0),
           flaka: (Number(cur.flaka) || 0) + (who === "flaka" ? 1 : 0)
@@ -1167,10 +1219,23 @@ function updateDockControls(animateStrip = false) {
 }
 
 function addLetterCover(media, title) {
+  const bg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  bg.setAttribute("class", "letter-hearts-bg");
+  bg.setAttribute("viewBox", "0 0 360 200");
+  bg.setAttribute("aria-hidden", "true");
+  bg.innerHTML = `<defs>
+    <radialGradient id="lh-glow-1" cx="42%" cy="38%" r="58%"><stop offset="0%" stop-color="#f3a6ba" stop-opacity="0.34"/><stop offset="60%" stop-color="#b24a6e" stop-opacity="0.16"/><stop offset="100%" stop-color="#5d2138" stop-opacity="0"/></radialGradient>
+    <radialGradient id="lh-glow-2" cx="58%" cy="46%" r="56%"><stop offset="0%" stop-color="#f7b9cb" stop-opacity="0.3"/><stop offset="62%" stop-color="#a24276" stop-opacity="0.14"/><stop offset="100%" stop-color="#3a1426" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g transform="translate(46 6) scale(6.4)"><path fill="url(#lh-glow-1)" stroke="rgba(255,220,232,0.16)" stroke-width="0.28" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>
+  <g transform="translate(148 34) scale(5.4)"><path fill="url(#lh-glow-2)" stroke="rgba(255,220,232,0.14)" stroke-width="0.3" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>`;
+
   const label = element("span", "letter-cover-title", title);
   label.setAttribute("aria-hidden", "true");
+  const heartMark = withIcon(element("span", "letter-cover-heart"), "heart");
+  heartMark.setAttribute("aria-hidden", "true");
   media.classList.add("letter-art");
-  media.append(label);
+  media.append(bg, label, heartMark);
 }
 
 function authorToneClass(author) {
@@ -1315,21 +1380,50 @@ function renderYearChapter(year, entries) {
   return section;
 }
 
-function scrollToYear(year, animate = true) {
+let yearCountsByYear = new Map();
+let suppressStripClickUntil = 0;
+
+function animateChapterCards(chapterEl) {
+  if (!chapterEl || motion.matches) return;
+  const cards = chapterEl.querySelectorAll(".memory-item");
+  cards.forEach((card, i) => {
+    card.classList.remove("is-cascading");
+    card.style.setProperty("--stagger", `${Math.min(i, 7) * 34}ms`);
+  });
+  void chapterEl.offsetWidth;
+  cards.forEach((card) => card.classList.add("is-cascading"));
+}
+
+function scrollToYear(year, animate = true, fromScrub = false) {
   const nextIndex = yearList.indexOf(Number(year));
   if (nextIndex < 0) return;
   const prevIndex = yearList.indexOf(activeYear);
   const width = chaptersRail.clientWidth;
   activeYear = yearList[nextIndex];
-  updateDockControls(animate);
+  updateDockControls(animate || fromScrub);
   if (!width) return;
 
   const targetLeft = nextIndex * width;
+  const targetChapter = chaptersRail.children[nextIndex];
   if (!animate || motion.matches) {
     cancelGlide(chaptersRail);
     isChapterGliding = true;
     chaptersRail.scrollLeft = targetLeft;
     requestAnimationFrame(() => { isChapterGliding = false; });
+    if (fromScrub && targetChapter && prevIndex !== nextIndex) {
+      const inner = targetChapter.querySelector(".chapter-inner");
+      if (inner) {
+        const dir = prevIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+        inner.getAnimations().forEach((a) => a.cancel());
+        inner.animate(
+          [
+            { opacity: 0.6, transform: `translate3d(${dir * 16}px, 0, 0)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" }
+          ],
+          { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+      }
+    }
     return;
   }
 
@@ -1338,27 +1432,29 @@ function scrollToYear(year, animate = true) {
   if (distance === 1) {
     isChapterGliding = true;
     glideScrollLeft(chaptersRail, targetLeft, 240, () => {
+      animateChapterCards(targetChapter);
       requestAnimationFrame(() => { isChapterGliding = false; });
     });
     return;
   }
 
-  // Multi-year jump: snap straight to the destination and glide the chapter in directionally (zero intermediate flicker)
+  // Multi-year jump: snap straight to destination, glide chapter directionally + cascade cards
   cancelGlide(chaptersRail);
   isChapterGliding = true;
   chaptersRail.scrollLeft = targetLeft;
   const direction = prevIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
-  const incoming = chaptersRail.children[nextIndex]?.querySelector(".chapter-inner");
+  const incoming = targetChapter?.querySelector(".chapter-inner");
   if (incoming) {
     incoming.getAnimations().forEach((a) => a.cancel());
     incoming.animate(
       [
-        { opacity: 0.25, transform: `translate3d(${direction * 32}px, 0, 0)` },
+        { opacity: 0.28, transform: `translate3d(${direction * 30}px, 0, 0)` },
         { opacity: 1, transform: "translate3d(0, 0, 0)" }
       ],
       { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
     );
   }
+  animateChapterCards(targetChapter);
   requestAnimationFrame(() => { isChapterGliding = false; });
 }
 
@@ -1381,6 +1477,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     const y = dateParts(memory.date)[0];
     if (byYear.has(y)) byYear.get(y).push(memory);
   }
+  yearCountsByYear = new Map(yearList.map((y) => [y, (byYear.get(y) ?? []).length]));
 
   renderYearStrip(byYear);
   chaptersRail.replaceChildren(...yearList.map((year) => renderYearChapter(year, byYear.get(year))));
@@ -1403,12 +1500,109 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
   });
 }
 
+// iOS Photos-style continuous bottom year scrubber (slide finger/pointer smoothly across all years)
+(() => {
+  const dock = $("#year-scrubber-dock");
+  const strip = $("#year-strip");
+  const bubble = $("#year-scrub-bubble");
+  const bubbleYear = $("#year-scrub-bubble-year");
+  const bubbleCount = $("#year-scrub-bubble-count");
+  if (!dock || !strip || !bubble) return;
+
+  let activePointerId = null;
+  let startX = 0;
+  let dragging = false;
+  let lastYear = null;
+
+  function applyWaveScale(centerIdx) {
+    const pills = strip.querySelectorAll("[data-strip-year]");
+    pills.forEach((pill, i) => {
+      if (centerIdx < 0) {
+        pill.style.removeProperty("--pill-scale");
+      } else {
+        const dist = Math.abs(i - centerIdx);
+        const scale = dist === 0 ? 1.1 : dist === 1 ? 1.03 : 0.98;
+        pill.style.setProperty("--pill-scale", String(scale));
+      }
+    });
+  }
+
+  function scrubAtClientX(clientX) {
+    if (!yearList.length) return;
+    const rect = dock.getBoundingClientRect();
+    const pad = 16;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left - pad) / Math.max(1, rect.width - pad * 2)));
+    const idx = Math.round(ratio * (yearList.length - 1));
+    const year = yearList[idx];
+
+    const relX = Math.max(58, Math.min(rect.width - 58, clientX - rect.left));
+    bubble.style.left = `${relX}px`;
+    bubbleYear.textContent = String(year);
+    const cnt = yearCountsByYear.get(year) ?? 0;
+    bubbleCount.textContent = cnt ? countLabel(cnt) : "Empty";
+    bubble.hidden = false;
+    bubble.classList.add("is-visible");
+    applyWaveScale(idx);
+
+    if (year !== lastYear) {
+      lastYear = year;
+      hasUserNavigatedYear = true;
+      triggerHaptic();
+      scrollToYear(year, false, true);
+    }
+  }
+
+  function endScrub() {
+    if (activePointerId === null) return;
+    const wasDragging = dragging;
+    activePointerId = null;
+    dragging = false;
+    lastYear = null;
+    dock.classList.remove("is-scrubbing");
+    bubble.classList.remove("is-visible");
+    setTimeout(() => { if (!dragging) bubble.hidden = true; }, 160);
+    applyWaveScale(-1);
+    if (wasDragging) {
+      suppressStripClickUntil = Date.now() + 260;
+      const currentIdx = yearList.indexOf(activeYear);
+      if (currentIdx >= 0) animateChapterCards(chaptersRail.children[currentIdx]);
+      syncYearStripActive(true);
+    }
+  }
+
+  dock.addEventListener("pointerdown", (event) => {
+    if (event.button && event.button !== 0) return;
+    cancelGlide(strip);
+    activePointerId = event.pointerId;
+    startX = event.clientX;
+    dragging = false;
+    lastYear = activeYear;
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointerId) return;
+    if (!dragging && Math.abs(event.clientX - startX) >= 7) {
+      dragging = true;
+      dock.classList.add("is-scrubbing");
+      try { dock.setPointerCapture(event.pointerId); } catch {}
+    }
+    if (dragging) {
+      event.preventDefault();
+      scrubAtClientX(event.clientX);
+    }
+  });
+
+  window.addEventListener("pointerup", (event) => {
+    if (event.pointerId === activePointerId) endScrub();
+  });
+  window.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === activePointerId) endScrub();
+  });
+})();
+
 chaptersRail.addEventListener("pointerdown", () => {
   cancelGlide(chaptersRail);
   isChapterGliding = false;
-}, { passive: true });
-$("#year-strip")?.addEventListener("pointerdown", () => {
-  cancelGlide($("#year-strip"));
 }, { passive: true });
 
 chaptersRail.addEventListener("scroll", () => {
@@ -1547,20 +1741,37 @@ function openSearch(initialChip = "all") {
 
 let activityFilter = "all";
 let activitySessionCutoff = 0;
+let activityShowCleared = false;
 
 function activitySeenKey() {
   return `memories-sf-activity-seen-${currentUserKey()}`;
 }
 
-function getActivitySeenMs() {
+function activityClearedKey() {
+  return `memories-sf-activity-cleared-${currentUserKey()}`;
+}
+
+function getActivityClearedMs() {
   try {
-    const raw = localStorage.getItem(activitySeenKey());
+    const raw = localStorage.getItem(activityClearedKey());
     if (raw) {
       const ms = new Date(raw).getTime();
       if (Number.isFinite(ms)) return ms;
     }
   } catch {}
-  return Date.now() - 7 * 24 * 60 * 60 * 1000;
+  return 0;
+}
+
+function getActivitySeenMs() {
+  const clearedMs = getActivityClearedMs();
+  try {
+    const raw = localStorage.getItem(activitySeenKey());
+    if (raw) {
+      const ms = new Date(raw).getTime();
+      if (Number.isFinite(ms)) return Math.max(ms, clearedMs);
+    }
+  } catch {}
+  return Math.max(clearedMs, Date.now() - 7 * 24 * 60 * 60 * 1000);
 }
 
 function memoryActivityTimeMs(memory) {
@@ -1601,8 +1812,10 @@ function refreshActivityBadge() {
 function renderActivityList() {
   const list = $("#activity-list");
   if (!list) return;
+  const clearedMs = activityShowCleared ? 0 : getActivityClearedMs();
   const items = state.memories
     .filter((m) => !m.sample)
+    .filter((m) => !clearedMs || memoryActivityTimeMs(m) > clearedMs)
     .filter((m) => {
       if (activityFilter === "sajid") return m.author === "Sajid" || m.partnerNote?.author === "Sajid";
       if (activityFilter === "flaka") return m.author === "Flaka" || m.partnerNote?.author === "Flaka";
@@ -1616,9 +1829,20 @@ function renderActivityList() {
     })
     .slice(0, 30);
 
+  const clearBtn = $("#clear-activity-btn");
+  if (clearBtn) clearBtn.hidden = items.length === 0;
+
   list.replaceChildren();
   if (!items.length) {
-    list.append(element("p", "settings-note", "No recent memories here yet."));
+    const wrap = element("div", "activity-empty-wrap");
+    wrap.append(element("p", "settings-note", clearedMs ? "All caught up — new memories will appear here." : "No recent memories here yet."));
+    if (clearedMs) {
+      const showBtn = element("button", "text-button", "Show earlier memories");
+      showBtn.type = "button";
+      showBtn.id = "show-earlier-activity";
+      wrap.append(showBtn);
+    }
+    list.append(wrap);
     return;
   }
 
@@ -1667,6 +1891,7 @@ function renderActivityList() {
 
 function openActivity() {
   activityFilter = "all";
+  activityShowCleared = false;
   activitySessionCutoff = getActivitySeenMs();
   try { localStorage.setItem(activitySeenKey(), new Date().toISOString()); } catch {}
   refreshActivityBadge();
@@ -1675,6 +1900,19 @@ function openActivity() {
   });
   renderActivityList();
   openDialog(activityDialog);
+}
+
+function clearActivityNotifications() {
+  const nowIso = new Date().toISOString();
+  activityShowCleared = false;
+  activitySessionCutoff = Date.now();
+  try {
+    localStorage.setItem(activityClearedKey(), nowIso);
+    localStorage.setItem(activitySeenKey(), nowIso);
+  } catch {}
+  refreshActivityBadge();
+  renderActivityList();
+  notify("Notifications cleared");
 }
 
 /* ------------------------------------------------------------------
@@ -2951,12 +3189,18 @@ async function syncWithCloud(full = false) {
         memories: mergedMemories,
         scheduleBlocks: [...blockMap.values()],
         scheduleTemplates: [...tplMap.values()],
+        heartsDay: data.heartsDay || nowDate(),
         hearts: data.hearts
-          ? {
-              sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
-              flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
-            }
-          : (latest.hearts ?? { sajid: 0, flaka: 0 })
+          ? (latest.heartsDay === (data.heartsDay || nowDate())
+              ? {
+                  sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
+                  flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
+                }
+              : {
+                  sajid: Number(data.hearts.sajid) || 0,
+                  flaka: Number(data.hearts.flaka) || 0
+                })
+          : (latest.heartsDay === nowDate() ? (latest.hearts ?? { sajid: 0, flaka: 0 }) : { sajid: 0, flaka: 0 })
       };
     });
 
@@ -4151,6 +4395,11 @@ document.addEventListener("click", (event) => {
       btn.setAttribute("aria-pressed", String(btn.dataset.activityFilter === activityFilter));
     });
     renderActivityList();
+  } else if (button.id === "clear-activity-btn") {
+    clearActivityNotifications();
+  } else if (button.id === "show-earlier-activity") {
+    activityShowCleared = true;
+    renderActivityList();
   } else if (button.dataset.activityMemory) {
     closeDialog(activityDialog, true);
     const target = state.memories.find((m) => m.id === button.dataset.activityMemory);
@@ -4174,6 +4423,7 @@ document.addEventListener("click", (event) => {
       scrollToYear(next, true);
     }
   } else if (button.dataset.stripYear) {
+    if (Date.now() < suppressStripClickUntil) return;
     hasUserNavigatedYear = true;
     scrollToYear(Number(button.dataset.stripYear), true);
   } else if (button.dataset.jumpYear) {
@@ -4808,6 +5058,7 @@ async function start() {
     notify("Browser storage is unavailable. Saving is disabled.");
   }
 
+  ensureDailyHearts();
   refreshHome();
   renderTimeline(defaultTimelineYear());
   renderWeek();
@@ -4865,19 +5116,6 @@ async function start() {
     if (now - lastTouchEnd <= 280) event.preventDefault();
     lastTouchEnd = now;
   }, { passive: false });
-
-  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const hapticLabel = $("#ios-haptic-label");
-  function triggerHaptic() {
-    try {
-      if (!isIOS && typeof navigator.vibrate === "function") {
-        navigator.vibrate(12);
-      }
-      if (hapticLabel) {
-        hapticLabel.click();
-      }
-    } catch {}
-  }
 
   function spawnTapHeart(x, y) {
     if (!motion.matches) {
