@@ -2221,7 +2221,44 @@ dialog.is-closing::backdrop { animation: shade-out 240ms ease-out forwards; }
 .reader-media { position: relative; }
 .reader-media:not(.letter-art) { background: #171016; }
 .reader-media:empty { display: none; }
-.reader-media.letter-art { min-height: clamp(140px, 27dvh, 240px); }
+.reader-media.letter-art {
+  min-height: clamp(190px, 30dvh, 270px);
+  padding: 3.6rem 2rem 3rem;
+  color: #fff8f2;
+  background:
+    radial-gradient(ellipse at 15% 15%, rgba(227, 155, 169, .42), transparent 48%),
+    radial-gradient(ellipse at 90% 100%, rgba(237, 184, 169, .2), transparent 46%),
+    linear-gradient(125deg, #8b4f65, #60364e 58%, #493049);
+}
+.reader-media.letter-art::before {
+  content: "♥";
+  inset: 1.55rem auto auto 50%;
+  border: 0;
+  transform: translateX(-50%);
+  color: #f7cbd1;
+  font-size: .85rem;
+  opacity: .9;
+}
+.reader-media.letter-art::after {
+  content: "";
+  position: absolute;
+  bottom: 2rem;
+  left: 50%;
+  width: 3rem;
+  height: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, #f7d8c2, transparent);
+}
+.reader-media.letter-art .letter-cover-title {
+  max-width: 24rem;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(2rem, 8cqi, 3.35rem);
+  font-weight: 400;
+  font-style: italic;
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  text-shadow: 0 2px 18px rgba(42, 19, 33, .18);
+}
 .photo-track {
   display: flex;
   overflow-x: auto;
