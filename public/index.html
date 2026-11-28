@@ -2,7 +2,7 @@
 <html lang="en-GB">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f2ee">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -76,24 +76,20 @@
         </div>
 
         <div class="hero-content">
-          <p id="timer-summary" class="sr-only"></p>
-          <div class="countdown-card">
-            <div class="countdown-top">
-              <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
-              <span id="next-anniversary-pill" class="milestone-label"></span>
-            </div>
-            <div class="countdown-major" aria-hidden="true">
-              <div class="countdown-unit"><strong data-clock="0">00</strong><small>Years</small></div>
-              <div class="countdown-unit"><strong data-clock="1">00</strong><small>Months</small></div>
-              <div class="countdown-unit"><strong data-clock="2">00</strong><small>Days</small></div>
-            </div>
-            <div class="countdown-foot">
-              <div class="countdown-live" aria-hidden="true">
-                <strong data-clock="3">00</strong><span>:</span><strong data-clock="4">00</strong><span>:</span><strong class="sec-val" data-clock="5">00</strong>
-              </div>
-              <p class="since">Since <time class="anniversary-date"></time></p>
-            </div>
+          <div class="hero-top-row">
+            <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
+            <span id="next-anniversary-pill" class="milestone-label"></span>
           </div>
+          <p id="timer-summary" class="sr-only"></p>
+          <div class="relationship-clock" aria-hidden="true">
+            <span><strong data-clock="0">00</strong><small>Years</small></span>
+            <span><strong data-clock="1">00</strong><small>Months</small></span>
+            <span><strong data-clock="2">00</strong><small>Days</small></span>
+            <span><strong data-clock="3">00</strong><small>Hours</small></span>
+            <span><strong data-clock="4">00</strong><small>Minutes</small></span>
+            <span class="clock-accent"><strong data-clock="5">00</strong><small>Seconds</small></span>
+          </div>
+          <p class="since">Since <time class="anniversary-date"></time></p>
         </div>
 
         <nav class="floating-tabbar" aria-label="Primary navigation">

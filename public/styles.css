@@ -60,15 +60,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body {
-  position: fixed;
-  inset: 0;
+  min-height: 100dvh;
   width: 100%;
-  height: 100dvh;
   max-width: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
+  overflow-x: clip;
   touch-action: manipulation;
-  background: #0d080b;
+  background: var(--bg);
 }
 body {
   margin: 0;
@@ -77,9 +74,6 @@ body {
   font-weight: 500;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 input, textarea, #memory-story, #partner-note-text {
   -webkit-user-select: text;
@@ -180,20 +174,18 @@ button:active:not(:disabled), .primary:active, .subtle:active, .chip:active, .ta
 /* App Shell & SwiftUI Sheet Background Scale-Down */
 .app-shell {
   width: 100%;
-  height: 100dvh;
+  min-height: 100dvh;
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  overscroll-behavior: none;
+  overflow-x: clip;
   transform-origin: center top;
   transition: transform 320ms var(--ease), border-radius 320ms var(--ease), filter 280ms var(--ease);
-  will-change: transform;
 }
 body.sheet-open .app-shell {
-  transform: scale(0.945) translateY(6px);
-  border-radius: 24px;
-  filter: brightness(0.86);
+  transform: scale(0.955);
+  border-radius: 22px;
+  filter: brightness(0.88);
 }
 .app-shell > main {
   flex: 1 1 auto;
@@ -205,11 +197,13 @@ body.sheet-open .app-shell {
   padding-inline: var(--gutter);
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
 }
 
-/* Crisp Apple-Style Topbar (Solid Safe Area — Zero Top Blur Bleed) */
+/* Crisp Apple-Style Topbar (Sticky & Solid — Zero Top Blur Bleed) */
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   flex: 0 0 auto;
   width: 100%;
   max-width: 1320px;
@@ -264,7 +258,7 @@ body.sheet-open .app-shell {
   display: grid;
   place-items: center;
   width: 100%;
-  height: 100dvh;
+  min-height: 100dvh;
   padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
   background: radial-gradient(ellipse at 50% 24%, var(--glow), transparent 64%), var(--bg);
 }
@@ -342,13 +336,11 @@ body.sheet-open .app-shell {
   position: relative;
   isolation: isolate;
   flex: 1 1 auto;
-  min-height: 0;
   display: grid;
   grid-template-columns: 1.04fr .96fr;
   align-items: center;
   gap: clamp(20px, 4vw, 60px);
-  padding-block: 24px calc(86px + env(safe-area-inset-bottom));
-  overflow: hidden;
+  padding-block: 24px calc(92px + env(safe-area-inset-bottom));
 }
 .hero-content {
   position: relative;
@@ -357,93 +349,62 @@ body.sheet-open .app-shell {
   min-width: 0;
   z-index: 1;
 }
-/* Unified Hero Countdown Card (Clean Matte Surface — Zero Box Clutter) */
-.countdown-card {
-  display: grid;
-  max-width: 520px;
-  border-radius: 22px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  box-shadow: var(--card-shadow);
-  overflow: hidden;
-}
-.countdown-top {
+/* Clean Open Editorial Countdown (Pre-Liquid-Glass Style, Bolder Type) */
+.hero-top-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px 18px 8px;
+  gap: 12px;
+  margin-bottom: 14px;
 }
-.countdown-top h1 {
+.hero-top-row h1 {
   margin: 0;
-  font: 700 clamp(1.55rem, 5.2vw, 2.2rem)/1 var(--serif);
-  letter-spacing: -.035em;
+  font: 700 clamp(2.45rem, 6.2vw, 5.2rem)/.92 var(--serif);
+  letter-spacing: -.045em;
 }
-.countdown-top h1 em { font-weight: 700; color: var(--accent); }
-.countdown-top h1:focus { outline: none; }
+.hero-top-row h1 em { font-weight: 700; color: var(--accent); }
+.hero-top-row h1:focus { outline: none; }
 .milestone-label {
   flex: 0 0 auto;
   color: var(--accent);
-  font-size: .78rem;
+  font-size: .8rem;
   font-weight: 750;
   letter-spacing: .01em;
   white-space: nowrap;
 }
 .milestone-label:empty { display: none; }
 
-.countdown-major {
+.relationship-clock {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 6px 8px 14px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px 8px;
+  max-width: 580px;
+  padding-block: 16px 15px;
+  border-block: 1px solid var(--line-strong);
 }
-.countdown-unit {
+.relationship-clock > span {
   display: grid;
-  place-items: center;
-  gap: 3px;
-  padding: 4px 6px;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
 }
-.countdown-unit + .countdown-unit {
-  border-left: 1px solid var(--line);
-}
-.countdown-unit strong {
-  font: 700 clamp(2.15rem, 8.2vw, 3.1rem)/.95 var(--serif);
+.relationship-clock strong {
+  font: 700 clamp(1.75rem, 3.6vw, 2.95rem)/1 var(--serif);
   font-variant-numeric: lining-nums tabular-nums;
-  letter-spacing: -.035em;
-  color: var(--ink);
+  letter-spacing: -.025em;
 }
-.countdown-unit small {
+.relationship-clock .clock-accent strong { color: var(--accent); display: inline-block; }
+.relationship-clock .clock-accent strong.tick { animation: tick-pulse 220ms var(--ease); }
+.relationship-clock small {
   color: var(--muted);
-  font-size: .7rem;
-  font-weight: 750;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font-size: .74rem;
+  font-weight: 700;
 }
-
-.countdown-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 18px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 52%, var(--panel));
-}
-.countdown-live {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  font: 700 1.05rem/1 var(--serif);
-  font-variant-numeric: lining-nums tabular-nums;
-  letter-spacing: .02em;
-}
-.countdown-live span { color: var(--muted); opacity: .65; font-family: var(--sans); font-size: .9rem; }
-.countdown-live .sec-val { color: var(--accent); display: inline-block; min-width: 1.4em; }
-.countdown-live .sec-val.tick { animation: tick-pulse 220ms var(--ease); }
 @keyframes tick-pulse {
-  0% { opacity: .65; transform: translateY(-1px); }
+  0% { opacity: .7; transform: translateY(-1px); }
   100% { opacity: 1; transform: none; }
 }
-.since { margin: 0; color: var(--muted); font-size: .82rem; font-weight: 700; }
+.since { margin: 12px 0 0; color: var(--muted); font-size: .86rem; font-weight: 650; }
 
 /* Fluid Home Photo Stack (Flush-Aligned, Full-Width on Single Photo) */
 .hero-art {
@@ -675,13 +636,12 @@ body.sheet-open .app-shell {
 /* Timeline — Year Chapters Architecture */
 .timeline {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   width: min(100%, 960px);
   min-width: 0;
   margin-inline: auto;
+  height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top));
   overflow: hidden;
 }
 .timeline-head {
@@ -1515,7 +1475,10 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
 }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 
-/* Universal Fluid iPhone Layout (Every iPhone Size — SE through 17 Pro & Pro Max) */
+/* Auto-Fluid Mobile Layout (Natural iPhone Scrolling — No Artificial Viewport Lock) */
+@media (max-width: 960px) {
+  .relationship-clock { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+}
 @media (max-width: 720px) {
   :root {
     --topbar-h: 58px;
@@ -1527,15 +1490,13 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
     flex-direction: column;
     justify-content: flex-start;
     align-items: stretch;
-    gap: 14px;
-    padding: 12px 0 calc(84px + env(safe-area-inset-bottom));
-    overflow: hidden;
+    gap: 18px;
+    padding: 14px 0 calc(96px + env(safe-area-inset-bottom));
   }
   .hero-art {
-    flex: 1 1 auto;
     width: auto;
-    height: auto;
-    min-height: 180px;
+    height: clamp(290px, 46dvh, 460px);
+    min-height: 260px;
     margin-inline: calc(var(--gutter) * -1);
   }
   .home-photos {
@@ -1555,12 +1516,11 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
   .home-caption { font-size: .98rem; }
 
   .hero-content { flex: 0 0 auto; }
-  .countdown-card { max-width: none; border-radius: 20px; }
-  .countdown-top { padding: 13px 16px 6px; }
-  .countdown-top h1 { font-size: clamp(1.5rem, 6vw, 1.95rem); }
-  .countdown-major { padding: 4px 6px 12px; }
-  .countdown-unit strong { font-size: clamp(2.05rem, 8.6vw, 2.65rem); }
-  .countdown-foot { padding: 10px 16px; }
+  .hero-top-row { margin-bottom: 12px; }
+  .hero-top-row h1 { font-size: clamp(2.35rem, 9.5vw, 3.1rem); }
+  .relationship-clock { padding-block: 14px; gap: 14px 8px; max-width: none; }
+  .relationship-clock strong { font-size: clamp(1.8rem, 7.2vw, 2.25rem); }
+  .since { margin-top: 11px; }
 
   .sheet {
     margin: auto 0 0;
