@@ -1068,13 +1068,20 @@ function updateDockControls() {
   if (nextBtn) nextBtn.disabled = index < 0 || index >= yearList.length - 1;
 }
 
+function addLetterCover(media, title) {
+  const label = element("span", "letter-cover-title", title);
+  label.setAttribute("aria-hidden", "true");
+  media.classList.add("letter-art");
+  media.append(label);
+}
+
 function renderMemoryCard(memory) {
   const photos = memoryPhotos(memory);
   const button = element("button", photos.length ? "memory-item has-photo" : "memory-item");
   button.type = "button";
   button.dataset.readMemory = memory.id;
 
-  const media = element("span", photos.length ? "memory-item-media" : "memory-item-media letter-art");
+  const media = element("span", "memory-item-media");
   if (photos.length) {
     const img = displayImage(photos[0], "", "lazy", true);
     img.alt = memory.title;
@@ -1085,7 +1092,7 @@ function renderMemoryCard(memory) {
       media.append(badge);
     }
   } else {
-    media.append(withIcon(element("span", "letter-mark"), "letter"));
+    addLetterCover(media, memory.title);
     const badge = element("span", "memory-badge");
     badge.append(withIcon(element("span"), "letter"), document.createTextNode("Letter"));
     media.append(badge);
@@ -1399,8 +1406,10 @@ function openMemory(id) {
 
   const media = $("#reader-media");
   media.replaceChildren();
+  media.classList.remove("letter-art");
   reader.classList.toggle("letter-reader", !photos.length);
   if (photos.length) renderGallery(media, memory, photos);
+  else addLetterCover(media, memory.title);
   renderPartnerNote(memory);
 
   readerInner.style.transform = "";
