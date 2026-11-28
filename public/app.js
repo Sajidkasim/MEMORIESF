@@ -1073,6 +1073,47 @@ function refreshAnniversaryBanner() {
 
 const chaptersRail = $("#year-chapters");
 let chapterScrollFrame = 0;
+let isChapterGliding = false;
+const glideHandles = new WeakMap();
+
+function cancelGlide(el) {
+  const active = glideHandles.get(el);
+  if (!active) return;
+  cancelAnimationFrame(active.raf);
+  el.classList.remove("is-gliding");
+  glideHandles.delete(el);
+}
+
+function glideScrollLeft(el, targetLeft, duration = 230, onDone = null) {
+  cancelGlide(el);
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+  const goal = Math.max(0, Math.min(maxScroll, targetLeft));
+  const start = el.scrollLeft;
+  const delta = goal - start;
+  if (Math.abs(delta) < 1 || duration <= 0 || motion.matches) {
+    el.scrollLeft = goal;
+    onDone?.();
+    return;
+  }
+  el.classList.add("is-gliding");
+  const t0 = performance.now();
+  const handle = { raf: 0 };
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / duration);
+    const eased = 1 - Math.pow(1 - t, 4);
+    el.scrollLeft = start + delta * eased;
+    if (t < 1) {
+      handle.raf = requestAnimationFrame(step);
+    } else {
+      el.scrollLeft = goal;
+      el.classList.remove("is-gliding");
+      glideHandles.delete(el);
+      onDone?.();
+    }
+  };
+  glideHandles.set(el, handle);
+  handle.raf = requestAnimationFrame(step);
+}
 
 function filteredMemories() {
   return [...state.memories]
@@ -1091,10 +1132,7 @@ function syncYearStripActive(animate = false) {
   });
   if (activePill && !$("#memories").hidden && strip.clientWidth) {
     const targetLeft = activePill.offsetLeft - (strip.clientWidth - activePill.offsetWidth) / 2;
-    strip.scrollTo({
-      left: Math.max(0, targetLeft),
-      behavior: animate && !motion.matches ? "smooth" : "instant"
-    });
+    glideScrollLeft(strip, targetLeft, animate ? 220 : 0);
   }
 }
 
@@ -1265,20 +1303,50 @@ function renderYearChapter(year, entries) {
 }
 
 function scrollToYear(year, animate = true) {
-  const index = yearList.indexOf(Number(year));
-  if (index < 0) return;
-  activeYear = yearList[index];
-  updateDockControls(animate);
+  const nextIndex = yearList.indexOf(Number(year));
+  if (nextIndex < 0) return;
+  const prevIndex = yearList.indexOf(activeYear);
   const width = chaptersRail.clientWidth;
+  activeYear = yearList[nextIndex];
+  updateDockControls(animate);
   if (!width) return;
-  chaptersRail.scrollTo({
-    left: index * width,
-    behavior: animate && !motion.matches ? "smooth" : "instant"
-  });
-  if (!animate && !motion.matches) {
-    chaptersRail.getAnimations().forEach((a) => a.cancel());
-    chaptersRail.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" });
+
+  const targetLeft = nextIndex * width;
+  if (!animate || motion.matches) {
+    cancelGlide(chaptersRail);
+    isChapterGliding = true;
+    chaptersRail.scrollLeft = targetLeft;
+    requestAnimationFrame(() => { isChapterGliding = false; });
+    return;
   }
+
+  const distance = prevIndex >= 0 ? Math.abs(nextIndex - prevIndex) : 0;
+  if (distance === 0 && Math.abs(chaptersRail.scrollLeft - targetLeft) < 2) return;
+  if (distance === 1) {
+    isChapterGliding = true;
+    glideScrollLeft(chaptersRail, targetLeft, 240, () => {
+      requestAnimationFrame(() => { isChapterGliding = false; });
+    });
+    return;
+  }
+
+  // Multi-year jump: snap straight to the destination and glide the chapter in directionally (zero intermediate flicker)
+  cancelGlide(chaptersRail);
+  isChapterGliding = true;
+  chaptersRail.scrollLeft = targetLeft;
+  const direction = prevIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+  const incoming = chaptersRail.children[nextIndex]?.querySelector(".chapter-inner");
+  if (incoming) {
+    incoming.getAnimations().forEach((a) => a.cancel());
+    incoming.animate(
+      [
+        { opacity: 0.25, transform: `translate3d(${direction * 32}px, 0, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" }
+      ],
+      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+  }
+  requestAnimationFrame(() => { isChapterGliding = false; });
 }
 
 function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
@@ -1322,10 +1390,19 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
   });
 }
 
+chaptersRail.addEventListener("pointerdown", () => {
+  cancelGlide(chaptersRail);
+  isChapterGliding = false;
+}, { passive: true });
+$("#year-strip")?.addEventListener("pointerdown", () => {
+  cancelGlide($("#year-strip"));
+}, { passive: true });
+
 chaptersRail.addEventListener("scroll", () => {
-  if (chapterScrollFrame) return;
+  if (isChapterGliding || chapterScrollFrame) return;
   chapterScrollFrame = requestAnimationFrame(() => {
     chapterScrollFrame = 0;
+    if (isChapterGliding) return;
     const width = chaptersRail.clientWidth;
     if (!width || !yearList.length) return;
     const index = Math.max(0, Math.min(yearList.length - 1, Math.round(chaptersRail.scrollLeft / width)));
@@ -3807,7 +3884,7 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.jumpYear) {
     hasUserNavigatedYear = true;
     closeDialog(yearsDialog);
-    scrollToYear(Number(button.dataset.jumpYear), false);
+    scrollToYear(Number(button.dataset.jumpYear), true);
   } else if (button.dataset.who) {
     setSelectedWho(button.dataset.who);
   } else if (button.dataset.unlockMode) {
