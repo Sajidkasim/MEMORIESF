@@ -2700,9 +2700,87 @@ function currentUserKey() {
 }
 
 let activeWeekStart = mondayOfDate(new Date());
+let weekFilter = "all";
 let editingBlockId = null;
 let editingBlockWeekStart = null;
 let scheduleBlockOwner = "sajid";
+let selectedScheduleDays = new Set([0]);
+let selectedTplDays = new Set([0, 1, 2, 3, 4]);
+
+function formatDuration(startMin, endMin) {
+  const diff = Math.max(0, endMin - startMin);
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  if (!m) return `${h}h`;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+function formatDaysSummary(days) {
+  const uniq = [...new Set(days)].filter((d) => d >= 0 && d <= 6).sort((a, b) => a - b);
+  if (!uniq.length) return "No days";
+  if (uniq.length === 7) return "Every day";
+  const runs = [];
+  let start = uniq[0];
+  let prev = uniq[0];
+  for (let i = 1; i < uniq.length; i++) {
+    if (uniq[i] === prev + 1) {
+      prev = uniq[i];
+    } else {
+      runs.push([start, prev]);
+      start = uniq[i];
+      prev = uniq[i];
+    }
+  }
+  runs.push([start, prev]);
+  return runs
+    .map(([a, b]) => (b - a >= 2 || (a === 5 && b === 6) ? `${DAY_SHORT[a]}–${DAY_SHORT[b]}` : a === b ? DAY_SHORT[a] : `${DAY_SHORT[a]}, ${DAY_SHORT[b]}`))
+    .join(", ");
+}
+
+function setWeekFilter(next) {
+  weekFilter = ["all", "sajid", "flaka", "free"].includes(next) ? next : "all";
+  const bar = $("#week-filters");
+  if (bar) {
+    bar.dataset.weekFilter = weekFilter;
+    slideChoice(bar, [...bar.querySelectorAll("[data-week-filter]")], weekFilter, "weekFilter");
+  }
+  renderWeek();
+}
+
+function renderScheduleDayPills() {
+  document.querySelectorAll("#schedule-day-pills [data-pick-day]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(selectedScheduleDays.has(Number(btn.dataset.pickDay))));
+  });
+}
+
+function renderTplDayPills() {
+  document.querySelectorAll("#tpl-day-pills [data-tpl-day]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(selectedTplDays.has(Number(btn.dataset.tplDay))));
+  });
+  updateTplPreviewHint();
+}
+
+function updateTplPreviewHint() {
+  const hint = $("#tpl-time-hint");
+  if (!hint) return;
+  const days = [...selectedTplDays].sort((a, b) => a - b);
+  if (!days.length) {
+    hint.textContent = "Pick at least one day above.";
+    return;
+  }
+  const startMin = parseTimeToMin($("#tpl-start").value);
+  const endClockMin = parseTimeToMin($("#tpl-end").value);
+  const isOvernight = endClockMin <= startMin;
+  const endMin = isOvernight ? 1440 + endClockMin : endClockMin;
+  const dur = formatDuration(startMin, endMin);
+  const dayStr = formatDaysSummary(days);
+  if (isOvernight) {
+    const nextDay = days.length === 1 ? DAY_SHORT[(days[0] + 1) % 7] : "next morning";
+    hint.textContent = `${dayStr} · ${formatMin(startMin)} → ${nextDay} ${formatMin(endClockMin)} (${dur} overnight)`;
+  } else {
+    hint.textContent = `${dayStr} · ${formatMin(startMin)}–${formatMin(endClockMin)} (${dur}/day)`;
+  }
+}
 
 function weekBlocksFor(weekStart = activeWeekStart) {
   return (state.scheduleBlocks ?? []).filter((b) => b.weekStart === weekStart);
@@ -2827,13 +2905,15 @@ function syncOvernightHint(autoDetect = false) {
   if (autoDetect) {
     checkbox.checked = endClockMin <= startMin;
   }
-  const dow = Number($("#schedule-day").value) || 0;
-  const nextDay = DAY_SHORT[(dow + 1) % 7];
+  const days = [...selectedScheduleDays].sort((a, b) => a - b);
+  const dow = days[0] ?? 0;
+  const nextDay = days.length > 1 ? "next morning" : DAY_SHORT[(dow + 1) % 7];
+  const dayLabel = formatDaysSummary(days);
   const hint = $("#schedule-overnight-hint");
   if (checkbox.checked) {
     hint.textContent = `Spills overnight into ${nextDay} until ${formatMin(endClockMin)}`;
   } else {
-    hint.textContent = `Same day (${DAY_SHORT[dow]} ${formatMin(startMin)}–${formatMin(endClockMin)})`;
+    hint.textContent = `${dayLabel} · ${formatMin(startMin)}–${formatMin(endClockMin)} (${formatDuration(startMin, endClockMin)})`;
   }
 }
 
@@ -2844,11 +2924,16 @@ function openScheduleEditor(block = null, prefill = null) {
   $("#schedule-error").textContent = "";
   $("#schedule-heading").textContent = editingBlockId ? "Edit block" : "Add to week";
   $("#delete-schedule-block").hidden = !editingBlockId;
+  $("#schedule-days-caption").textContent = editingBlockId ? "Day" : "Days (tap one or more)";
+  $("#schedule-day-presets").hidden = Boolean(editingBlockId);
 
   const owner = block?.owner ?? prefill?.owner ?? currentUserKey();
   setScheduleOwner(owner);
   $("#schedule-title").value = block?.title ?? prefill?.title ?? "";
-  $("#schedule-day").value = String(block?.dayOfWeek ?? prefill?.dayOfWeek ?? ((new Date().getDay() + 6) % 7));
+  const defaultDow = block?.dayOfWeek ?? prefill?.dayOfWeek ?? ((new Date().getDay() + 6) % 7);
+  selectedScheduleDays = new Set([defaultDow]);
+  renderScheduleDayPills();
+
   const rawStart = block?.startMin ?? prefill?.startMin ?? 540;
   const rawEnd = block?.endMin ?? prefill?.endMin ?? 1020;
   const isOvernight = rawEnd > 1440;
@@ -2861,13 +2946,27 @@ function openScheduleEditor(block = null, prefill = null) {
   openDialog(scheduleDialog);
 }
 
+function describeTemplateBlocks(blocks) {
+  if (!blocks.length) return "Empty";
+  const dayStr = formatDaysSummary(blocks.map((b) => b.dayOfWeek));
+  const first = blocks[0];
+  const sameHours = blocks.every((b) => b.startMin === first.startMin && b.endMin === first.endMin);
+  if (sameHours) {
+    const timeStr = first.endMin > 1440
+      ? `${formatMin(first.startMin)} → ${blocks.length === 1 ? DAY_SHORT[(first.dayOfWeek + 1) % 7] + " " : "+1d "}${formatMin(first.endMin - 1440)}`
+      : `${formatMin(first.startMin)}–${formatMin(first.endMin)}`;
+    return `${dayStr} · ${timeStr}`;
+  }
+  return `${dayStr} · ${blocks.length} ${blocks.length === 1 ? "shift" : "shifts"}`;
+}
+
 function renderTemplatesList() {
   const container = $("#templates-list");
   if (!container) return;
   const templates = state.scheduleTemplates ?? [];
   container.replaceChildren();
   if (!templates.length) {
-    container.append(element("p", "settings-note", "No templates yet. Add your usual shifts for a week, then save it above to reuse any week with 1 tap."));
+    container.append(element("p", "settings-note", "No saved templates yet. Pick your days & hours above and tap Save & apply to week."));
     return;
   }
   for (const tpl of templates) {
@@ -2879,10 +2978,8 @@ function renderTemplatesList() {
     dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${tpl.owner === "sajid" ? "--sajid-bar" : tpl.owner === "flaka" ? "--flaka-bar" : "--accent"});`;
     title.append(dot, document.createTextNode(tpl.name));
 
-    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Both";
-    const blocks = tpl.blocks ?? [];
-    const dayLabels = [...new Set(blocks.map((b) => b.dayOfWeek))].sort((a, b) => a - b).map((d) => DAY_SHORT[d]).join(", ");
-    const details = `${scopeLabel} · ${dayLabels || "Empty"} (${blocks.length} ${blocks.length === 1 ? "block" : "blocks"})`;
+    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Together";
+    const details = `${scopeLabel} · ${describeTemplateBlocks(tpl.blocks ?? [])}`;
     info.append(title, element("small", "", details));
 
     const delBtn = withIcon(element("button", "icon-button"), "trash");
@@ -2911,6 +3008,10 @@ function openTemplatesDialog() {
   $("#template-error").textContent = "";
   $("#template-name-input").value = "";
   $("#template-scope-select").value = currentUserKey();
+  selectedTplDays = new Set([0, 1, 2, 3, 4]);
+  $("#tpl-start").value = "09:00";
+  $("#tpl-end").value = "17:00";
+  renderTplDayPills();
   renderTemplatesList();
   openDialog(templatesDialog);
 }
@@ -2928,6 +3029,7 @@ function renderWeek() {
 
   const byDay = projectedWeekSlices(activeWeekStart);
   const hasAnySlices = byDay.some((list) => list.length > 0);
+  const eyebrow = $(".week-free-eyebrow");
 
   // Compute shared free windows across the week (prioritising today onwards on current week)
   const freeSuggestions = [];
@@ -2939,26 +3041,40 @@ function renderWeek() {
   for (const dow of dayOrder) {
     const slots = computeDayFreeSlots(byDay[dow]);
     for (const slot of slots) {
-      if (freeSuggestions.length >= 4) break;
+      if (freeSuggestions.length >= (weekFilter === "free" ? 8 : 4)) break;
       freeSuggestions.push({ dow, ...slot });
     }
-    if (freeSuggestions.length >= 4) break;
+    if (freeSuggestions.length >= (weekFilter === "free" ? 8 : 4)) break;
   }
 
   freeChips.replaceChildren();
-  if (!hasAnySlices) {
-    freeChips.append(element("p", "free-slot-empty", "Add your shifts or apply a template to instantly spot when you’re both free."));
-  } else if (!freeSuggestions.length) {
-    freeChips.append(element("p", "free-slot-empty", "Packed week — no 90+ minute shared windows left between 08:00 and 22:00."));
+  if (weekFilter === "sajid" || weekFilter === "flaka") {
+    const personLabel = weekFilter === "sajid" ? "Sajid’s hours" : "Flaka’s hours";
+    if (eyebrow) eyebrow.innerHTML = `${icon("calendar")} ${personLabel}`;
+    const personBlocks = weekBlocksFor(activeWeekStart).filter((b) => b.owner === weekFilter || b.owner === "both");
+    const totalMin = personBlocks.reduce((acc, b) => acc + Math.max(0, b.endMin - b.startMin), 0);
+    if (!personBlocks.length) {
+      freeChips.append(element("p", "free-slot-empty", `Nothing logged for ${weekFilter === "sajid" ? "Sajid" : "Flaka"} this week — open all week.`));
+    } else {
+      const summaryText = `${describeTemplateBlocks(personBlocks)} · ${formatDuration(0, totalMin)} total`;
+      freeChips.append(element("p", "free-slot-empty", summaryText));
+    }
   } else {
-    for (const slot of freeSuggestions) {
-      const chip = element("button", "free-slot-chip");
-      chip.type = "button";
-      chip.dataset.planSlot = `${slot.dow}|${slot.startMin}|${slot.endMin}`;
-      const isAllDay = slot.startMin <= FREE_START_MIN && slot.endMin >= FREE_END_MIN;
-      const label = isAllDay ? "All day" : `${formatMin(slot.startMin)}–${formatMin(slot.endMin)}`;
-      chip.append(element("strong", "", DAY_SHORT[slot.dow]), document.createTextNode(label));
-      freeChips.append(chip);
+    if (eyebrow) eyebrow.innerHTML = `${icon("spark")} Both free`;
+    if (!hasAnySlices) {
+      freeChips.append(element("p", "free-slot-empty", "Add your shifts or apply a template to instantly spot when you’re both free."));
+    } else if (!freeSuggestions.length) {
+      freeChips.append(element("p", "free-slot-empty", "Packed week — no 90+ minute shared windows left between 08:00 and 22:00."));
+    } else {
+      for (const slot of freeSuggestions) {
+        const chip = element("button", "free-slot-chip");
+        chip.type = "button";
+        chip.dataset.planSlot = `${slot.dow}|${slot.startMin}|${slot.endMin}`;
+        const isAllDay = slot.startMin <= FREE_START_MIN && slot.endMin >= FREE_END_MIN;
+        const label = isAllDay ? "All day" : `${formatMin(slot.startMin)}–${formatMin(slot.endMin)}`;
+        chip.append(element("strong", "", DAY_SHORT[slot.dow]), document.createTextNode(label));
+        freeChips.append(chip);
+      }
     }
   }
 
@@ -2968,7 +3084,15 @@ function renderWeek() {
     const dayIso = shiftIsoDate(activeWeekStart, dow);
     const [, dm, dd] = dayIso.split("-").map(Number);
     const isToday = dayIso === todayIso;
-    const slices = byDay[dow];
+    const allSlices = byDay[dow];
+    const freeSlots = computeDayFreeSlots(allSlices);
+    if (weekFilter === "free" && !freeSlots.length) continue;
+
+    const slices = weekFilter === "sajid"
+      ? allSlices.filter((s) => s.owner === "sajid" || s.owner === "both")
+      : weekFilter === "flaka"
+        ? allSlices.filter((s) => s.owner === "flaka" || s.owner === "both")
+        : allSlices;
 
     const card = element("article", isToday ? "week-day-card is-today" : "week-day-card");
     card.dataset.weekDay = String(dow);
@@ -2982,19 +3106,21 @@ function renderWeek() {
     if (isToday) titleWrap.append(element("span", "today-pill", "Today"));
 
     const { zones: clashZones, clashingIds } = computeDayClashes(slices);
-    const freeSlots = computeDayFreeSlots(slices);
+    const viewFreeSlots = weekFilter === "sajid" || weekFilter === "flaka" ? computeDayFreeSlots(slices) : freeSlots;
 
     const right = element("div", "week-day-right");
     let tagText = "Open";
-    if (clashZones.length) {
+    if (clashZones.length && weekFilter === "all") {
       tagText = `${clashZones.length} ${clashZones.length === 1 ? "overlap" : "overlaps"}`;
-    } else if (slices.length && freeSlots.length) {
-      const best = freeSlots.reduce((a, b) => (b.endMin - b.startMin > a.endMin - a.startMin ? b : a));
+    } else if (slices.length && viewFreeSlots.length) {
+      const best = viewFreeSlots.reduce((a, b) => (b.endMin - b.startMin > a.endMin - a.startMin ? b : a));
       tagText = `Free ${formatMin(best.startMin)}–${formatMin(best.endMin)}`;
     } else if (slices.length) {
       tagText = "Busy";
+    } else if (weekFilter === "free") {
+      tagText = "Free all day";
     }
-    const freeTag = element("span", clashZones.length ? "day-free-tag has-clash" : "day-free-tag", tagText);
+    const freeTag = element("span", clashZones.length && weekFilter === "all" ? "day-free-tag has-clash" : "day-free-tag", tagText);
     const addBtn = withIcon(element("button", "day-add-btn"), "plus");
     addBtn.type = "button";
     addBtn.dataset.addForDay = String(dow);
@@ -3003,17 +3129,19 @@ function renderWeek() {
     head.append(titleWrap, right);
     card.append(head);
 
-    if (slices.length) {
+    if (slices.length && weekFilter !== "free") {
       // Visual 24-hour 2-lane clash bar (Top = Sajid blue, Bottom = Flaka slight pink)
       const lanes = element("div", "day-lanes");
       lanes.setAttribute("aria-hidden", "true");
-      for (const [cs, ce] of clashZones) {
-        const left = lanePercent(cs);
-        const width = Math.max(1.5, lanePercent(ce) - left);
-        const zone = element("span", "day-clash-zone");
-        zone.style.left = `${left}%`;
-        zone.style.width = `${width}%`;
-        lanes.append(zone);
+      if (weekFilter === "all") {
+        for (const [cs, ce] of clashZones) {
+          const left = lanePercent(cs);
+          const width = Math.max(1.5, lanePercent(ce) - left);
+          const zone = element("span", "day-clash-zone");
+          zone.style.left = `${left}%`;
+          zone.style.width = `${width}%`;
+          lanes.append(zone);
+        }
       }
 
       const sajidLane = element("div", "day-lane");
@@ -3043,7 +3171,9 @@ function renderWeek() {
         element("span", "", "18:00"),
         element("span", "", "24:00")
       );
-      lanes.append(sajidLane, flakaLane, scale);
+      if (weekFilter === "sajid") lanes.append(sajidLane, scale);
+      else if (weekFilter === "flaka") lanes.append(flakaLane, scale);
+      else lanes.append(sajidLane, flakaLane, scale);
       card.append(lanes);
 
       const blockList = element("div", "day-blocks");
@@ -3066,8 +3196,9 @@ function renderWeek() {
           element("span", "sched-block-title", titleText)
         );
         const meta = element("span", "sched-block-meta");
-        if (clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
+        if (weekFilter === "all" && clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
         if (b.isPrivate) meta.append(withIcon(element("span", "sched-lock-icon"), "lock"));
+        if (!s.fromPrev) meta.append(element("span", "sched-duration", formatDuration(b.startMin, b.endMin)));
         const ownerName = b.owner === "sajid" ? "Sajid" : b.owner === "flaka" ? "Flaka" : "Together";
         meta.append(element("span", "sched-owner-tag", ownerName));
 
@@ -3075,6 +3206,17 @@ function renderWeek() {
         blockList.append(btn);
       }
       card.append(blockList);
+    } else if (weekFilter === "free") {
+      const slotRow = element("div", "week-free-chips");
+      for (const slot of freeSlots) {
+        const chip = element("button", "free-slot-chip");
+        chip.type = "button";
+        chip.dataset.planSlot = `${dow}|${slot.startMin}|${slot.endMin}`;
+        const isAllDay = slot.startMin <= FREE_START_MIN && slot.endMin >= FREE_END_MIN;
+        chip.append(element("strong", "", isAllDay ? "All day" : `${formatMin(slot.startMin)}–${formatMin(slot.endMin)}`), document.createTextNode("Tap to plan"));
+        slotRow.append(chip);
+      }
+      card.append(slotRow);
     } else {
       card.append(element("p", "day-open-note", "Open all day"));
     }
@@ -3320,6 +3462,38 @@ document.addEventListener("click", (event) => {
       updateBottomTabs("home");
       if (location.hash) location.hash = "";
     }
+  } else if (button.dataset.weekFilter) {
+    setWeekFilter(button.dataset.weekFilter);
+  } else if (button.dataset.pickDay) {
+    const dow = Number(button.dataset.pickDay);
+    if (editingBlockId) {
+      selectedScheduleDays = new Set([dow]);
+    } else if (selectedScheduleDays.has(dow)) {
+      if (selectedScheduleDays.size > 1) selectedScheduleDays.delete(dow);
+    } else {
+      selectedScheduleDays.add(dow);
+    }
+    renderScheduleDayPills();
+    syncOvernightHint(false);
+  } else if (button.dataset.tplDay) {
+    const dow = Number(button.dataset.tplDay);
+    if (selectedTplDays.has(dow)) {
+      if (selectedTplDays.size > 1) selectedTplDays.delete(dow);
+    } else {
+      selectedTplDays.add(dow);
+    }
+    renderTplDayPills();
+  } else if (button.dataset.dayPreset) {
+    const [target, mode] = button.dataset.dayPreset.split(":");
+    const next = mode === "weekdays" ? [0, 1, 2, 3, 4] : mode === "weekend" ? [5, 6] : [0, 1, 2, 3, 4, 5, 6];
+    if (target === "tpl") {
+      selectedTplDays = new Set(next);
+      renderTplDayPills();
+    } else {
+      selectedScheduleDays = new Set(next);
+      renderScheduleDayPills();
+      syncOvernightHint(false);
+    }
   } else if (button.dataset.weekStep) {
     activeWeekStart = shiftIsoDate(activeWeekStart, Number(button.dataset.weekStep) * 7);
     renderWeek();
@@ -3541,14 +3715,15 @@ async function deleteScheduleTemplate(tplId) {
 
 $("#schedule-start").addEventListener("change", () => syncOvernightHint(true));
 $("#schedule-end").addEventListener("change", () => syncOvernightHint(true));
-$("#schedule-day").addEventListener("change", () => syncOvernightHint(false));
 $("#schedule-overnight").addEventListener("change", () => syncOvernightHint(false));
+$("#tpl-start").addEventListener("change", updateTplPreviewHint);
+$("#tpl-end").addEventListener("change", updateTplPreviewHint);
 
 scheduleForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) return;
   const title = $("#schedule-title").value.trim();
-  const dayOfWeek = Number($("#schedule-day").value);
+  const days = [...selectedScheduleDays].sort((a, b) => a - b);
   const startMin = parseTimeToMin($("#schedule-start").value);
   const endClockMin = parseTimeToMin($("#schedule-end").value);
   const isOvernight = $("#schedule-overnight").checked || endClockMin <= startMin;
@@ -3558,34 +3733,37 @@ scheduleForm.addEventListener("submit", async (event) => {
     $("#schedule-title").focus();
     return;
   }
+  if (!days.length) {
+    $("#schedule-error").textContent = "Pick at least one day.";
+    return;
+  }
   if (endMin <= startMin || endMin > 2880) {
     $("#schedule-error").textContent = "Choose a valid start and end time.";
     return;
   }
-  const record = {
-    id: editingBlockId ?? makeId("blk"),
-    weekStart: editingBlockWeekStart ?? activeWeekStart,
-    dayOfWeek,
-    startMin,
-    endMin,
-    owner: scheduleBlockOwner,
-    title,
-    isPrivate: scheduleBlockOwner === "both" ? false : $("#schedule-private").checked,
-    masked: false
-  };
+
+  const targetWeek = editingBlockWeekStart ?? activeWeekStart;
+  const isPrivate = scheduleBlockOwner === "both" ? false : $("#schedule-private").checked;
+  const records = editingBlockId
+    ? [{ id: editingBlockId, weekStart: targetWeek, dayOfWeek: days[0], startMin, endMin, owner: scheduleBlockOwner, title, isPrivate, masked: false }]
+    : days.map((dow) => ({ id: makeId("blk"), weekStart: targetWeek, dayOfWeek: dow, startMin, endMin, owner: scheduleBlockOwner, title, isPrivate, masked: false }));
+
   setBusy(true);
   try {
     if (cloudMode && cloudUser) {
-      const saved = await cloudUpsertScheduleBlock(record);
-      Object.assign(record, saved.block);
+      await Promise.all(records.map(async (rec) => {
+        const saved = await cloudUpsertScheduleBlock(rec);
+        Object.assign(rec, saved.block);
+      }));
     }
+    const ids = new Set(records.map((r) => r.id));
     await persist((latest) => ({
       ...latest,
-      scheduleBlocks: [...(latest.scheduleBlocks ?? []).filter((b) => b.id !== record.id), record]
+      scheduleBlocks: [...(latest.scheduleBlocks ?? []).filter((b) => !ids.has(b.id)), ...records]
     }));
     closeDialog(scheduleDialog);
     renderWeek();
-    notify(editingBlockId ? "Block updated" : `Added to ${DAY_SHORT[dayOfWeek]}`);
+    notify(editingBlockId ? "Block updated" : `Added to ${formatDaysSummary(days)}`);
   } catch (err) {
     $("#schedule-error").textContent = err?.message || "Couldn’t save block right now.";
   } finally {
@@ -3612,36 +3790,8 @@ $("#delete-schedule-block").addEventListener("click", async () => {
   }
 });
 
-$("#template-save-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (busy) return;
-  $("#template-error").textContent = "";
-  const name = $("#template-name-input").value.trim();
-  const scope = $("#template-scope-select").value;
-  if (!name) {
-    $("#template-error").textContent = "Give this template a name.";
-    return;
-  }
-  const sourceBlocks = weekBlocksFor(activeWeekStart)
-    .filter((b) => !b.masked && (scope === "both" || b.owner === scope))
-    .map((b) => ({
-      dayOfWeek: b.dayOfWeek,
-      startMin: b.startMin,
-      endMin: b.endMin,
-      owner: b.owner,
-      title: b.title,
-      isPrivate: Boolean(b.isPrivate)
-    }));
-  if (!sourceBlocks.length) {
-    $("#template-error").textContent = `No ${scope === "both" ? "" : `${scope === "sajid" ? "Sajid" : "Flaka"} `}blocks in this week yet to save.`;
-    return;
-  }
-  const tpl = {
-    id: makeId("tpl"),
-    name,
-    owner: scope,
-    blocks: sourceBlocks
-  };
+async function saveAndMaybeApplyTemplate(name, scope, blocks, applyNow) {
+  const tpl = { id: makeId("tpl"), name, owner: scope, blocks };
   setBusy(true);
   try {
     if (cloudMode && cloudUser) {
@@ -3654,12 +3804,68 @@ $("#template-save-form").addEventListener("submit", async (event) => {
     }));
     $("#template-name-input").value = "";
     renderTemplatesList();
-    notify(`Saved template “${name}”`);
   } catch (err) {
     $("#template-error").textContent = err?.message || "Couldn’t save template.";
-  } finally {
     setBusy(false);
+    return;
   }
+  setBusy(false);
+  if (applyNow) {
+    await applyScheduleTemplate(tpl.id, 1);
+  } else {
+    notify(`Saved template “${name}”`);
+  }
+}
+
+$("#template-save-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  $("#template-error").textContent = "";
+  const name = $("#template-name-input").value.trim();
+  const scope = $("#template-scope-select").value;
+  const days = [...selectedTplDays].sort((a, b) => a - b);
+  if (!name) {
+    $("#template-error").textContent = "Give this template a name (e.g. Mon–Fri 9–5).";
+    return;
+  }
+  if (!days.length) {
+    $("#template-error").textContent = "Pick at least one day.";
+    return;
+  }
+  const startMin = parseTimeToMin($("#tpl-start").value);
+  const endClockMin = parseTimeToMin($("#tpl-end").value);
+  const endMin = endClockMin <= startMin ? 1440 + endClockMin : endClockMin;
+  const blocks = days.map((dow) => ({
+    dayOfWeek: dow,
+    startMin,
+    endMin,
+    owner: scope,
+    title: name,
+    isPrivate: false
+  }));
+  await saveAndMaybeApplyTemplate(name, scope, blocks, true);
+});
+
+$("#tpl-copy-week-btn").addEventListener("click", async () => {
+  if (busy) return;
+  $("#template-error").textContent = "";
+  const name = $("#template-name-input").value.trim() || `Week (${formatWeekRange(activeWeekStart)})`;
+  const scope = $("#template-scope-select").value;
+  const sourceBlocks = weekBlocksFor(activeWeekStart)
+    .filter((b) => !b.masked && (scope === "both" || b.owner === scope))
+    .map((b) => ({
+      dayOfWeek: b.dayOfWeek,
+      startMin: b.startMin,
+      endMin: b.endMin,
+      owner: b.owner,
+      title: b.title,
+      isPrivate: Boolean(b.isPrivate)
+    }));
+  if (!sourceBlocks.length) {
+    $("#template-error").textContent = `No ${scope === "both" ? "" : `${scope === "sajid" ? "Sajid" : "Flaka"} `}blocks in this week yet to copy.`;
+    return;
+  }
+  await saveAndMaybeApplyTemplate(name, scope, sourceBlocks, false);
 });
 $("#edit-memory").addEventListener("click", () => openEditor(selectedMemory));
 
@@ -4028,6 +4234,19 @@ async function start() {
     lastTouchEnd = now;
   }, { passive: false });
 
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const hapticLabel = $("#ios-haptic-label");
+  function triggerHaptic() {
+    try {
+      if (!isIOS && typeof navigator.vibrate === "function") {
+        navigator.vibrate(12);
+      }
+      if (hapticLabel) {
+        hapticLabel.click();
+      }
+    } catch {}
+  }
+
   function spawnTapHeart(x, y) {
     if (!motion.matches) {
       const ring = element("span", "tap-heart-ring");
@@ -4103,6 +4322,7 @@ async function start() {
       if (!tapStart || event.target.closest("button, a")) return;
       const dist = Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y);
       if (dist < 10 && Date.now() - tapStart.t < 350) {
+        triggerHaptic();
         spawnTapHeart(event.clientX, event.clientY);
         recordHeartTap();
         pulseHeroCenter();
