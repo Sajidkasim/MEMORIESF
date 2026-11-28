@@ -1739,7 +1739,7 @@ function openSearch(initialChip = "all") {
    New Memories Notifications (Topbar Bell + Activity Sheet)
 ------------------------------------------------------------------ */
 
-const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T22:45:00Z");
+const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T22:50:00Z");
 let activityFilter = "all";
 let activitySessionCutoff = 0;
 let activityShowCleared = false;
@@ -2308,11 +2308,14 @@ const knownPlaces = {
   "Moor Park Avenue, Preston": [53.7722, -2.6962],
   "Deepdale Road, Preston": [53.7699, -2.6913],
   "Deepdale Stadium (PNE), Preston": [53.7722, -2.6881],
-  "Deepdale Shopping Park, Preston": [53.7739, -2.6782],
+  "Deepdale Retail Park, Preston": [53.7739, -2.6782],
   "West View Leisure Centre, Preston": [53.7694, -2.6808],
   "Cardinal Newman College, Preston": [53.7566, -2.6879],
   "UCLan, Preston": [53.7630, -2.7074],
   "Preston College, Fulwood": [53.7848, -2.6996],
+  "Black Bull, Fulwood": [53.7884, -2.7032],
+  "Heavenly Desserts, Preston": [53.7586, -2.6994],
+  "Trafford Centre, Manchester": [53.4657, -2.3503],
   "Avenham Park, Preston": [53.7533, -2.7042],
   "Miller Park, Preston": [53.7536, -2.7086],
   "Winckley Square, Preston": [53.7568, -2.7034],
@@ -2794,23 +2797,23 @@ function exportAnniversaryIcs() {
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Ever Since//Anniversary//EN",
+    "PRODID:-//Our Days//Anniversary//EN",
     "BEGIN:VEVENT",
-    `UID:ever-since-anniversary-${dt}@local`,
+    `UID:our-days-anniversary-${dt}@local`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${dt}`,
     "RRULE:FREQ=YEARLY",
-    "SUMMARY:Sajid & Flaka Anniversary — Ever Since",
-    "DESCRIPTION:Open Ever Since to revisit your memories together.",
+    "SUMMARY:Sajid & Flaka Anniversary — Our Days",
+    "DESCRIPTION:Open Our Days to revisit your memories together.",
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
-    "DESCRIPTION:Happy Anniversary! Open Ever Since.",
+    "DESCRIPTION:Happy Anniversary! Open Our Days.",
     "TRIGGER:-PT0M",
     "END:VALARM",
     "END:VEVENT",
     "END:VCALENDAR"
   ].join("\r\n");
-  downloadFile("ever-since-anniversary.ics", ics, "text/calendar;charset=utf-8");
+  downloadFile("our-days-anniversary.ics", ics, "text/calendar;charset=utf-8");
   notify("Calendar reminder downloaded");
 }
 
@@ -2881,7 +2884,7 @@ async function exportVaultBackup() {
     }
 
     const payload = {
-      app: "Ever Since",
+      app: "Our Days",
       exportedAt: new Date().toISOString(),
       anniversary: state.anniversary,
       author: state.author,
@@ -2892,7 +2895,7 @@ async function exportVaultBackup() {
       hearts: state.hearts ?? { sajid: 0, flaka: 0 },
       embeddedPhotos: photosOut
     };
-    downloadFile(`ever-since-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
+    downloadFile(`our-days-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
     notify("Vault backup downloaded");
   } catch {
     notify("Could not export backup");
@@ -4118,7 +4121,7 @@ function applyTheme() {
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
   $('meta[name="theme-color"]').content = theme === "dark" ? "#181116" : "#f6f0eb";
-  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png?v=2" : "assets/icon-light-180.png?v=2";
+  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png?v=3" : "assets/icon-light-180.png?v=3";
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
   if (touchIcon) touchIcon.href = iconSrc;

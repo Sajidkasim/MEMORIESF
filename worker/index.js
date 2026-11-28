@@ -712,7 +712,7 @@ async function handleApi(request, env, url) {
       challengeId,
       options: {
         challenge,
-        rp: { name: "Ever Since", id: url.hostname },
+        rp: { name: "Our Days", id: url.hostname },
         user: {
           id: bytesToBase64Url(new TextEncoder().encode(`memories-sf:${user.id}`)),
           name: `${user.id}@memories-sf`,
