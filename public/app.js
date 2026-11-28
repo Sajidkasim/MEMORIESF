@@ -1742,7 +1742,8 @@ function openSearch(initialChip = "all") {
    New Memories Notifications (Topbar Bell + Activity Sheet)
 ------------------------------------------------------------------ */
 
-const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T22:50:00Z");
+const NOTIFICATIONS_PAUSED = true;
+const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T23:05:00Z");
 let activityFilter = "all";
 let activitySessionCutoff = 0;
 
@@ -1801,6 +1802,11 @@ function relativeTimeLabel(ms) {
 function refreshActivityBadge() {
   const badge = $("#activity-badge");
   if (!badge) return;
+  if (NOTIFICATIONS_PAUSED) {
+    badge.textContent = "";
+    badge.hidden = true;
+    return;
+  }
   const cutoff = getActivitySeenMs();
   const unread = state.memories.filter((m) => !m.sample && memoryActivityTimeMs(m) > cutoff).length;
   if (unread > 0) {
@@ -1815,6 +1821,15 @@ function refreshActivityBadge() {
 function renderActivityList() {
   const list = $("#activity-list");
   if (!list) return;
+  const clearBtn = $("#clear-activity-btn");
+  if (NOTIFICATIONS_PAUSED) {
+    if (clearBtn) clearBtn.hidden = true;
+    list.replaceChildren();
+    const wrap = element("div", "activity-empty-wrap");
+    wrap.append(element("p", "settings-note", "All caught up. Notifications are paused until you’re ready to turn them on."));
+    list.append(wrap);
+    return;
+  }
   const clearedMs = getActivityClearedMs();
   const items = state.memories
     .filter((m) => !m.sample)
@@ -1832,13 +1847,12 @@ function renderActivityList() {
     })
     .slice(0, 30);
 
-  const clearBtn = $("#clear-activity-btn");
   if (clearBtn) clearBtn.hidden = items.length === 0;
 
   list.replaceChildren();
   if (!items.length) {
     const wrap = element("div", "activity-empty-wrap");
-    wrap.append(element("p", "settings-note", "All caught up — new memories will appear here."));
+    wrap.append(element("p", "settings-note", "All caught up. New memories will appear here."));
     list.append(wrap);
     return;
   }
@@ -2352,16 +2366,143 @@ let selectedPlaceId = "";
 let leafletMap = null;
 let leafletTileLayer = null;
 let leafletOverlayLayer = null;
+let leafletSearchMarker = null;
 let leafletTileTheme = "";
 const leafletPinElements = new Map();
 
+function normalizePlaceText(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/['’.,()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function placeCoordinates(name) {
-  const clean = name.trim().toLowerCase();
+  const clean = normalizePlaceText(name);
   if (!clean) return null;
-  const exact = Object.keys(knownPlaces).find((label) => label.toLowerCase() === clean);
-  if (exact) return knownPlaces[exact];
-  const partial = Object.keys(knownPlaces).find((label) => label.toLowerCase().startsWith(clean + ","));
-  return partial ? knownPlaces[partial] : null;
+  const compact = clean.replace(/\s+/g, "");
+  const entries = Object.entries(knownPlaces);
+  for (const [label, coords] of entries) {
+    const norm = normalizePlaceText(label);
+    if (norm === clean || norm.replace(/\s+/g, "") === compact) return coords;
+  }
+  for (const [label, coords] of entries) {
+    const norm = normalizePlaceText(label);
+    const firstPart = normalizePlaceText(label.split(",")[0]);
+    if (firstPart === clean || firstPart.replace(/\s+/g, "") === compact || norm.startsWith(clean + " ")) {
+      return coords;
+    }
+  }
+  if (clean.length >= 4) {
+    for (const [label, coords] of entries) {
+      const norm = normalizePlaceText(label);
+      if (norm.includes(clean) || clean.includes(normalizePlaceText(label.split(",")[0]))) {
+        return coords;
+      }
+    }
+  }
+  return null;
+}
+
+function syncPlacePinBadge() {
+  const badge = $("#place-pin-status");
+  if (!badge) return;
+  const name = $("#memory-place")?.value.trim() || "";
+  const lat = $("#memory-latitude")?.value || "";
+  const lng = $("#memory-longitude")?.value || "";
+  const hasPin = Boolean(name) && ((lat && lng) || Boolean(placeCoordinates(name)));
+  badge.hidden = !hasPin;
+}
+
+function localPlaceMatches(query) {
+  const q = normalizePlaceText(query);
+  if (!q) return [];
+  const compact = q.replace(/\s+/g, "");
+  const results = [];
+  const seen = new Set();
+
+  const addIfMatch = (name, lat, lng, subtitle) => {
+    const key = normalizePlaceText(name);
+    if (seen.has(key)) return;
+    const norm = key;
+    if (norm.includes(q) || norm.replace(/\s+/g, "").includes(compact)) {
+      seen.add(key);
+      results.push({ name, subtitle, lat, lng, zoom: 14 });
+    }
+  };
+
+  for (const [name, [lat, lng]] of Object.entries(knownPlaces)) {
+    addIfMatch(name, lat, lng, "Saved spot");
+  }
+  for (const m of state.memories) {
+    const p = placeFor(m);
+    if (p && pinned(p)) addIfMatch(p.name, p.lat, p.lng, "From your memories");
+  }
+  return results.slice(0, 5);
+}
+
+function formatNominatimLabel(item) {
+  const a = item.address || {};
+  const primary = item.name || a.leisure || a.amenity || a.road || a.suburb || a.neighbourhood || a.village || a.town || a.city || item.display_name.split(",")[0];
+  const area = a.city || a.town || a.village || a.county || a.state || a.country || "";
+  const name = primary && area && normalizePlaceText(primary) !== normalizePlaceText(area)
+    ? `${primary}, ${area}`
+    : (primary || item.display_name.split(",").slice(0, 2).join(", "));
+  const parts = String(item.display_name || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const subtitle = parts.slice(1, 4).join(", ");
+  const type = String(item.type || item.addresstype || "");
+  const zoom = ["city", "county", "state", "country"].includes(type) ? 11
+    : ["town", "suburb", "village", "borough"].includes(type) ? 13
+    : 15;
+  return { name: name.slice(0, 100), subtitle, lat: Number(item.lat), lng: Number(item.lon), zoom };
+}
+
+async function fetchNominatimPlaces(query, limit = 5) {
+  const run = async (extra = {}) => {
+    const params = new URLSearchParams({
+      format: "json",
+      addressdetails: "1",
+      limit: String(limit),
+      q: query,
+      viewbox: "-3.15,54.02,-2.28,53.58",
+      ...extra
+    });
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      headers: { Accept: "application/json" }
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  };
+  let items = await run({ countrycodes: "gb" });
+  if (!items.length) items = await run({});
+  return items
+    .map(formatNominatimLabel)
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+}
+
+function renderPlaceSuggestions(container, items, onPick) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!items.length) {
+    container.hidden = true;
+    return;
+  }
+  for (const item of items) {
+    const btn = element("button", "place-suggestion");
+    btn.type = "button";
+    const copy = element("span");
+    copy.append(element("strong", "", item.name));
+    if (item.subtitle) copy.append(element("small", "", item.subtitle));
+    btn.append(withIcon(element("span"), "pin"), copy);
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      onPick(item);
+    });
+    container.append(btn);
+  }
+  container.hidden = false;
 }
 
 function placeFor(memory) {
@@ -2385,6 +2526,9 @@ function loadPlaceFields(memory) {
   $("#memory-latitude").value = custom ? place.lat : "";
   $("#memory-longitude").value = custom ? place.lng : "";
   $("#coordinate-fields").open = Boolean(custom);
+  const sug = $("#place-suggestions");
+  if (sug) sug.hidden = true;
+  syncPlacePinBadge();
 }
 
 function readPlaceFields() {
@@ -2404,7 +2548,7 @@ async function lookupPlaceCoordinates() {
   const btn = $("#lookup-place-btn");
   const query = input.value.trim();
   if (!query) {
-    notify("Type a place name first (e.g. Avenham Park, Preston)");
+    notify("Type a place or area first (e.g. Lytham, Moor Park)");
     input.focus();
     return;
   }
@@ -2412,39 +2556,81 @@ async function lookupPlaceCoordinates() {
   if (known) {
     $("#memory-latitude").value = known[0].toFixed(4);
     $("#memory-longitude").value = known[1].toFixed(4);
-    $("#coordinate-fields").open = true;
+    syncPlacePinBadge();
     notify(`Pinned ${query}`);
     return;
   }
   btn.disabled = true;
   try {
-    const params = new URLSearchParams({
-      format: "json",
-      limit: "1",
-      q: query,
-      viewbox: "-3.15,54.02,-2.28,53.58"
-    });
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-      headers: { Accept: "application/json" }
-    });
-    if (!res.ok) throw new Error("Lookup unavailable");
-    const items = await res.json();
+    const items = await fetchNominatimPlaces(query, 3);
     if (!items.length) {
-      notify("Couldn’t find that spot — try adding Preston or a town name");
+      notify("Couldn’t find that area — try adding a town name");
       return;
     }
-    const lat = Number(items[0].lat);
-    const lng = Number(items[0].lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new Error("Invalid coordinates");
-    $("#memory-latitude").value = lat.toFixed(5);
-    $("#memory-longitude").value = lng.toFixed(5);
-    $("#coordinate-fields").open = true;
-    notify(`Pinned on map (${lat.toFixed(3)}, ${lng.toFixed(3)})`);
+    const best = items[0];
+    $("#memory-place").value = best.name;
+    $("#memory-latitude").value = best.lat.toFixed(5);
+    $("#memory-longitude").value = best.lng.toFixed(5);
+    syncPlacePinBadge();
+    notify(`Pinned ${best.name}`);
   } catch {
-    notify("Could not look up place right now — enter coordinates manually");
+    notify("Could not look up area right now");
   } finally {
     btn.disabled = false;
   }
+}
+
+function goToSearchedArea(area) {
+  const sug = $("#map-search-suggestions");
+  if (sug) sug.hidden = true;
+  const input = $("#map-search-input");
+  if (input) input.value = area.name;
+  updateMapPresetButtons("");
+  const map = ensureLeafletMap();
+  if (map && typeof L !== "undefined") {
+    if (leafletSearchMarker) {
+      leafletSearchMarker.remove();
+      leafletSearchMarker = null;
+    }
+    const iconPin = L.divIcon({
+      className: "leaflet-search-pin-wrap",
+      html: `<div class="leaflet-search-pin">${icon("pin")}</div>`,
+      iconSize: [40, 40],
+      iconAnchor: [20, 20]
+    });
+    leafletSearchMarker = L.marker([area.lat, area.lng], { icon: iconPin, title: area.name }).addTo(map);
+    const zoom = area.zoom || 14;
+    if (!motion.matches) map.flyTo([area.lat, area.lng], zoom, { duration: 0.9 });
+    else map.setView([area.lat, area.lng], zoom, { animate: false });
+  }
+  const preview = $("#selected-place");
+  const head = element("div", "selected-place-head");
+  head.append(element("strong", "", area.name));
+  const addHere = element("button", "subtle", "+ Add memory here");
+  addHere.type = "button";
+  addHere.addEventListener("click", () => {
+    closeDialog(mapDialog, true);
+    openEditor(null, activeYear);
+    $("#memory-extras").open = true;
+    $("#memory-place").value = area.name;
+    $("#memory-latitude").value = area.lat.toFixed(5);
+    $("#memory-longitude").value = area.lng.toFixed(5);
+    syncPlacePinBadge();
+  });
+  head.append(addHere);
+
+  // Also list any existing memories within ~1.2km of the searched area
+  const nearby = mapPlaces.filter(({ place }) =>
+    pinned(place) && Math.hypot(place.lat - area.lat, place.lng - area.lng) < 0.015
+  );
+  const nearbyBtns = nearby.slice(0, 6).map(({ memory }) => {
+    const item = element("button", "text-button", memory.title);
+    item.type = "button";
+    item.dataset.placeMemory = memory.id;
+    return item;
+  });
+  preview.replaceChildren(head, ...nearbyBtns);
+  preview.hidden = false;
 }
 
 function mapPoint(place) {
@@ -2643,6 +2829,14 @@ function openMap() {
   const hasRealPinned = mapPlaces.some(({ memory, place }) => !memory.sample && pinned(place));
   mapPreset = hasRealPinned ? "fit" : "preston";
   selectedPlaceId = "";
+  if (leafletSearchMarker) {
+    leafletSearchMarker.remove();
+    leafletSearchMarker = null;
+  }
+  const mapSearchInput = $("#map-search-input");
+  if (mapSearchInput) mapSearchInput.value = "";
+  const mapSearchSug = $("#map-search-suggestions");
+  if (mapSearchSug) mapSearchSug.hidden = true;
   $("#selected-place").hidden = true;
   if (typeof WORLD_LAND !== "undefined") $("#land-shape").setAttribute("d", WORLD_LAND);
   const count = new Set(mapPlaces.map(({ place }) => place.name.toLowerCase())).size;
@@ -4501,10 +4695,126 @@ $("#dismiss-anniversary-banner").addEventListener("click", () => {
 
 $("#search-input").addEventListener("input", renderSearchResults);
 $("#lookup-place-btn").addEventListener("click", lookupPlaceCoordinates);
-$("#memory-place").addEventListener("input", () => {
-  $("#memory-latitude").value = "";
-  $("#memory-longitude").value = "";
-});
+
+// Smart live place autocomplete in Memory Editor
+(() => {
+  const input = $("#memory-place");
+  const sugBox = $("#place-suggestions");
+  if (!input || !sugBox) return;
+  let timer = 0;
+  let reqSeq = 0;
+  const pick = (item) => {
+    input.value = item.name;
+    $("#memory-latitude").value = item.lat.toFixed(5);
+    $("#memory-longitude").value = item.lng.toFixed(5);
+    sugBox.hidden = true;
+    syncPlacePinBadge();
+  };
+  input.addEventListener("input", () => {
+    $("#memory-latitude").value = "";
+    $("#memory-longitude").value = "";
+    syncPlacePinBadge();
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) {
+      sugBox.hidden = true;
+      return;
+    }
+    const local = localPlaceMatches(q);
+    renderPlaceSuggestions(sugBox, local, pick);
+    const seq = ++reqSeq;
+    timer = setTimeout(async () => {
+      try {
+        const remote = await fetchNominatimPlaces(q, 4);
+        if (seq !== reqSeq || document.activeElement !== input) return;
+        const merged = [...local];
+        const seen = new Set(local.map((p) => normalizePlaceText(p.name)));
+        for (const r of remote) {
+          const k = normalizePlaceText(r.name);
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(r);
+          }
+        }
+        renderPlaceSuggestions(sugBox, merged.slice(0, 5), pick);
+      } catch {}
+    }, 340);
+  });
+  input.addEventListener("blur", () => {
+    setTimeout(() => { sugBox.hidden = true; }, 160);
+  });
+})();
+
+// Smart "Type any area & go there" search bar on Places Map
+(() => {
+  const searchForm = $("#map-search-form");
+  const input = $("#map-search-input");
+  const sugBox = $("#map-search-suggestions");
+  const goBtn = $("#map-search-go");
+  if (!searchForm || !input || !sugBox) return;
+  let timer = 0;
+  let reqSeq = 0;
+  let latestMatches = [];
+
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) {
+      latestMatches = [];
+      sugBox.hidden = true;
+      return;
+    }
+    latestMatches = localPlaceMatches(q);
+    renderPlaceSuggestions(sugBox, latestMatches, goToSearchedArea);
+    const seq = ++reqSeq;
+    timer = setTimeout(async () => {
+      try {
+        const remote = await fetchNominatimPlaces(q, 5);
+        if (seq !== reqSeq) return;
+        const merged = [...latestMatches];
+        const seen = new Set(latestMatches.map((p) => normalizePlaceText(p.name)));
+        for (const r of remote) {
+          const k = normalizePlaceText(r.name);
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(r);
+          }
+        }
+        latestMatches = merged.slice(0, 5);
+        renderPlaceSuggestions(sugBox, latestMatches, goToSearchedArea);
+      } catch {}
+    }, 320);
+  });
+
+  input.addEventListener("blur", () => {
+    setTimeout(() => { sugBox.hidden = true; }, 160);
+  });
+
+  searchForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    if (latestMatches.length) {
+      goToSearchedArea(latestMatches[0]);
+      return;
+    }
+    const local = localPlaceMatches(q);
+    if (local.length) {
+      goToSearchedArea(local[0]);
+      return;
+    }
+    if (goBtn) goBtn.disabled = true;
+    try {
+      const remote = await fetchNominatimPlaces(q, 3);
+      if (remote.length) goToSearchedArea(remote[0]);
+      else notify("Area not found — try adding a town or postcode");
+    } catch {
+      notify("Could not search that area right now");
+    } finally {
+      if (goBtn) goBtn.disabled = false;
+    }
+  });
+})();
 mapDialog.addEventListener("close", () => {
   updateBottomTabs(activePageTab());
 });
@@ -4907,6 +5217,17 @@ form.addEventListener("submit", async (event) => {
     $("#editor-error").textContent = error.message;
     return;
   }
+  setBusy(true);
+  // If user typed a place name without picking a pin, try quick auto-pinning so it lands on the map
+  if (place && !pinned(place)) {
+    try {
+      const hits = await Promise.race([
+        fetchNominatimPlaces(place.name, 1),
+        new Promise((resolve) => setTimeout(() => resolve([]), 2400))
+      ]);
+      if (hits.length) place = { name: place.name, lat: hits[0].lat, lng: hits[0].lng };
+    } catch {}
+  }
   const existing = editingId ? state.memories.find((m) => m.id === editingId) : null;
   const nowIso = new Date().toISOString();
   const record = {
@@ -4923,7 +5244,6 @@ form.addEventListener("submit", async (event) => {
     createdAt: existing?.createdAt ?? nowIso,
     updatedAt: nowIso
   };
-  setBusy(true);
   try {
     if (cloudMode && cloudUser) {
       const saved = await cloudUpsertMemory(record);

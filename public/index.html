@@ -18,11 +18,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261128s">
+  <link rel="stylesheet" href="styles.css?v=20261128t">
   <title>Our Days</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128v" defer></script>
+  <script src="app.js?v=20261128w" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -313,6 +313,14 @@
       <div class="sheet-grabber" aria-hidden="true"><span></span></div>
       <header class="sheet-head"><h2 id="map-heading">Our places</h2><button type="button" data-close class="icon-button" aria-label="Close map" data-icon="close"></button></header>
       <div class="map-body">
+        <form id="map-search-form" class="map-search-bar" autocomplete="off">
+          <div class="map-search-wrap">
+            <span data-icon="search"></span>
+            <input id="map-search-input" type="search" placeholder="Type any area, park, street or town…" autocomplete="off">
+            <button type="submit" id="map-search-go" class="subtle">Go</button>
+          </div>
+          <div id="map-search-suggestions" class="place-suggestions" hidden></div>
+        </form>
         <div class="map-stage" id="map-stage">
           <div id="leaflet-map" class="leaflet-art-map" aria-label="Interactive memory map"></div>
           <svg id="places-map" class="offline-map-fallback" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path><path id="map-route"></path></svg>
@@ -416,10 +424,13 @@
               <input id="memory-milestone" type="checkbox">
               <span><strong>Mark as a milestone</strong><small>Highlights big moments in Search &amp; Year Index</small></span>
             </label>
-            <label>Place <span class="optional">optional</span>
-              <div class="place-input-row">
-                <input id="memory-place" list="known-places" maxlength="100" placeholder="e.g. Avenham Park, Preston"><datalist id="known-places"></datalist>
-                <button type="button" id="lookup-place-btn" class="subtle" title="Find exact pin on map"><span data-icon="pin"></span> Pin</button>
+            <label>Place <span class="optional">optional</span> <span id="place-pin-status" class="place-pin-status" hidden>Pinned ✓</span>
+              <div class="place-autocomplete">
+                <div class="place-input-row">
+                  <input id="memory-place" maxlength="100" autocomplete="off" placeholder="Type any area, park, or town (e.g. Lytham, Moor Park)"><datalist id="known-places"></datalist>
+                  <button type="button" id="lookup-place-btn" class="subtle" title="Find exact pin on map"><span data-icon="pin"></span> Pin</button>
+                </div>
+                <div id="place-suggestions" class="place-suggestions" hidden></div>
               </div>
             </label>
             <details id="coordinate-fields" class="coordinate-fields">
