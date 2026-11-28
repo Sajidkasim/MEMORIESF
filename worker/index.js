@@ -395,6 +395,7 @@ function serializeMemoryRow(row) {
     milestone: Boolean(row.milestone),
     partnerNote,
     sample: false,
+    createdAt: row.created_at,
     updatedAt: row.updated_at
   };
 }
@@ -956,6 +957,35 @@ async function handleApi(request, env, url) {
       if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
     }
     return json({ ok: true, hearts });
+  }
+
+  // POST /api/schedule/blocks/bulk-delete
+  if (method === "POST" && path === "/api/schedule/blocks/bulk-delete") {
+    const body = await readJsonBody(request);
+    const rawIds = Array.isArray(body.ids) ? body.ids : [];
+    const ids = [...new Set(rawIds.map((v) => String(v || "")).filter((v) => /^[a-zA-Z0-9_-]{3,80}$/.test(v)))].slice(0, 100);
+    if (!ids.length) throw new ResponseError(400, "Select at least one block to delete");
+
+    const placeholders = ids.map(() => "?").join(", ");
+    const existingRes = await env.DB.prepare(
+      `SELECT id, owner, is_private FROM schedule_blocks WHERE id IN (${placeholders}) AND deleted_at IS NULL`
+    ).bind(...ids).all();
+    const blocked = new Set();
+    for (const row of existingRes.results ?? []) {
+      if (row.is_private && row.owner !== "both" && row.owner !== user.id) {
+        blocked.add(row.id);
+      }
+    }
+    const allowedIds = ids.filter((id) => !blocked.has(id));
+    if (!allowedIds.length) throw new ResponseError(403, "Only the owner can delete private blocks");
+
+    const now = new Date().toISOString();
+    const statements = allowedIds.map((id) =>
+      env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+        .bind(now, user.id, now, id)
+    );
+    await env.DB.batch(statements);
+    return json({ ok: true, deletedIds: allowedIds, skippedIds: [...blocked], deletedAt: now });
   }
 
   // PUT /api/schedule/blocks/:id

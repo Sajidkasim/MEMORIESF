@@ -27,7 +27,9 @@ const icons = {
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   template: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 10h16M10 10v10"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  check: '<path d="m5 13 4 4L19 7"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -50,6 +52,7 @@ const readerInner = $("#reader-inner");
 const editor = $("#editor-dialog");
 const settings = $("#settings-dialog");
 const yearsDialog = $("#years-dialog");
+const activityDialog = $("#activity-dialog");
 const searchDialog = $("#search-dialog");
 const mapDialog = $("#map-dialog");
 const scheduleDialog = $("#schedule-dialog");
@@ -1170,10 +1173,17 @@ function addLetterCover(media, title) {
   media.append(label);
 }
 
+function authorToneClass(author) {
+  if (author === "Sajid") return "author-sajid";
+  if (author === "Flaka") return "author-flaka";
+  return "author-both";
+}
+
 function renderMemoryCard(memory) {
   const photos = memoryPhotos(memory);
   const isPhoto = photos.length > 0;
-  const button = element("button", isPhoto ? "memory-item has-photo" : "memory-item is-letter");
+  const authorCls = authorToneClass(memory.author);
+  const button = element("button", `${isPhoto ? "memory-item has-photo" : "memory-item is-letter"} ${authorCls}`);
   button.type = "button";
   button.dataset.readMemory = memory.id;
 
@@ -1226,7 +1236,10 @@ function renderMemoryCard(memory) {
   if (place || hasNote) {
     const footer = element("span", "memory-item-footer");
     if (place) footer.append(element("span", "memory-item-place", place.name));
-    if (hasNote) footer.append(element("span", "memory-note-tag", `Note from ${memory.partnerNote.author}`));
+    if (hasNote) {
+      const noteCls = memory.partnerNote.author === "Sajid" ? "memory-note-tag is-sajid" : memory.partnerNote.author === "Flaka" ? "memory-note-tag is-flaka" : "memory-note-tag";
+      footer.append(element("span", noteCls, `Note from ${memory.partnerNote.author}`));
+    }
     body.append(footer);
   }
 
@@ -1526,6 +1539,142 @@ function openSearch(initialChip = "all") {
   });
   renderSearchResults();
   openDialog(searchDialog, $("#search-input"));
+}
+
+/* ------------------------------------------------------------------
+   New Memories Notifications (Topbar Bell + Activity Sheet)
+------------------------------------------------------------------ */
+
+let activityFilter = "all";
+let activitySessionCutoff = 0;
+
+function activitySeenKey() {
+  return `memories-sf-activity-seen-${currentUserKey()}`;
+}
+
+function getActivitySeenMs() {
+  try {
+    const raw = localStorage.getItem(activitySeenKey());
+    if (raw) {
+      const ms = new Date(raw).getTime();
+      if (Number.isFinite(ms)) return ms;
+    }
+  } catch {}
+  return Date.now() - 7 * 24 * 60 * 60 * 1000;
+}
+
+function memoryActivityTimeMs(memory) {
+  const raw = memory.updatedAt || memory.createdAt;
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function relativeTimeLabel(ms) {
+  if (!ms) return "";
+  const diff = Math.max(0, Date.now() - ms);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  const d = new Date(ms);
+  return `${d.getDate()} ${SHORT_MONTHS[d.getMonth()]}`;
+}
+
+function refreshActivityBadge() {
+  const badge = $("#activity-badge");
+  if (!badge) return;
+  const cutoff = getActivitySeenMs();
+  const unread = state.memories.filter((m) => !m.sample && memoryActivityTimeMs(m) > cutoff).length;
+  if (unread > 0) {
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.hidden = false;
+  } else {
+    badge.textContent = "";
+    badge.hidden = true;
+  }
+}
+
+function renderActivityList() {
+  const list = $("#activity-list");
+  if (!list) return;
+  const items = state.memories
+    .filter((m) => !m.sample)
+    .filter((m) => {
+      if (activityFilter === "sajid") return m.author === "Sajid" || m.partnerNote?.author === "Sajid";
+      if (activityFilter === "flaka") return m.author === "Flaka" || m.partnerNote?.author === "Flaka";
+      return true;
+    })
+    .sort((a, b) => {
+      const tb = memoryActivityTimeMs(b);
+      const ta = memoryActivityTimeMs(a);
+      if (tb !== ta) return tb - ta;
+      return sortValue(b) - sortValue(a);
+    })
+    .slice(0, 30);
+
+  list.replaceChildren();
+  if (!items.length) {
+    list.append(element("p", "settings-note", "No recent memories here yet."));
+    return;
+  }
+
+  for (const memory of items) {
+    const ts = memoryActivityTimeMs(memory);
+    const isUnread = ts > activitySessionCutoff;
+    const authorCls = authorToneClass(memory.author);
+    const row = element("button", `place-row activity-row ${authorCls}${isUnread ? " is-unread" : ""}`);
+    row.type = "button";
+    row.dataset.activityMemory = memory.id;
+
+    const photos = memoryPhotos(memory);
+    let avatar;
+    if (photos.length) {
+      avatar = displayImage(photos[0], "", "lazy", true);
+    } else {
+      const avCls = memory.author === "Sajid"
+        ? "activity-avatar is-sajid"
+        : memory.author === "Flaka"
+          ? "activity-avatar is-flaka"
+          : "activity-avatar";
+      avatar = element("span", avCls, authorMonogram(memory.author));
+    }
+
+    const copy = element("span");
+    const titleLine = element("span", "activity-title-line");
+    titleLine.append(element("strong", "", memory.title));
+    if (isUnread) titleLine.append(element("span", "activity-new-pill", "New"));
+
+    const createdMs = memory.createdAt ? new Date(memory.createdAt).getTime() : 0;
+    const updatedMs = memory.updatedAt ? new Date(memory.updatedAt).getTime() : 0;
+    const wasEdited = createdMs > 0 && updatedMs - createdMs > 60000;
+    const verb = wasEdited ? "Updated" : "Added";
+    const parts = [
+      `${verb} by ${memory.author}`,
+      ts ? relativeTimeLabel(ts) : dateLabel(memory.date),
+      ts ? String(dateParts(memory.date)[0]) : null,
+      memory.partnerNote?.text ? `+ ${memory.partnerNote.author}’s note` : null
+    ].filter(Boolean);
+
+    copy.append(titleLine, element("small", "", parts.join(" · ")));
+    row.append(avatar, copy);
+    list.append(row);
+  }
+}
+
+function openActivity() {
+  activityFilter = "all";
+  activitySessionCutoff = getActivitySeenMs();
+  try { localStorage.setItem(activitySeenKey(), new Date().toISOString()); } catch {}
+  refreshActivityBadge();
+  document.querySelectorAll("[data-activity-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.activityFilter === activityFilter));
+  });
+  renderActivityList();
+  openDialog(activityDialog);
 }
 
 /* ------------------------------------------------------------------
@@ -2605,6 +2754,7 @@ async function importVaultBackup(file) {
     renderTimeline(activeYear);
     renderWeek();
     renderHeartScore();
+    refreshActivityBadge();
     notify(`Restored ${countLabel(restoredMemories.length)}`);
   } catch (err) {
     $("#settings-error").textContent = err?.message || "Could not restore backup file.";
@@ -2689,6 +2839,14 @@ async function cloudUpsertScheduleBlock(block) {
 
 async function cloudDeleteScheduleBlock(blockId) {
   return apiFetch(`/api/schedule/blocks/${encodeURIComponent(blockId)}`, { method: "DELETE" });
+}
+
+async function cloudBulkDeleteScheduleBlocks(ids) {
+  return apiFetch("/api/schedule/blocks/bulk-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids })
+  });
 }
 
 async function cloudUpsertScheduleTemplate(tpl) {
@@ -2807,6 +2965,7 @@ async function syncWithCloud(full = false) {
     renderTimeline(activeYear);
     renderWeek();
     renderHeartScore();
+    refreshActivityBadge();
     if (selectedMemory && reader.open) {
       const updated = state.memories.find((m) => m.id === selectedMemory.id);
       if (updated) {
@@ -3012,11 +3171,88 @@ function currentUserKey() {
 
 let activeWeekStart = mondayOfDate(new Date());
 let weekFilter = "all";
+let weekSelectMode = false;
+let selectedWeekBlockIds = new Set();
 let editingBlockId = null;
 let editingBlockWeekStart = null;
 let scheduleBlockOwner = "sajid";
 let selectedScheduleDays = new Set([0]);
 let selectedTplDays = new Set([0, 1, 2, 3, 4]);
+
+function editableWeekBlocks(weekStart = activeWeekStart) {
+  return weekBlocksFor(weekStart).filter((b) => {
+    if (b.masked) return false;
+    if (weekFilter === "sajid") return b.owner === "sajid" || b.owner === "both";
+    if (weekFilter === "flaka") return b.owner === "flaka" || b.owner === "both";
+    return true;
+  });
+}
+
+function exitWeekSelectMode() {
+  weekSelectMode = false;
+  selectedWeekBlockIds.clear();
+  syncWeekSelectUI();
+}
+
+function syncWeekSelectUI() {
+  const editable = editableWeekBlocks();
+  const editableIds = new Set(editable.map((b) => b.id));
+  for (const id of [...selectedWeekBlockIds]) {
+    if (!editableIds.has(id)) selectedWeekBlockIds.delete(id);
+  }
+  if (weekSelectMode && !editable.length) {
+    weekSelectMode = false;
+    selectedWeekBlockIds.clear();
+  }
+  const selectBtn = $("#week-select-btn");
+  if (selectBtn) {
+    selectBtn.hidden = editable.length === 0 || weekFilter === "free";
+    selectBtn.setAttribute("aria-pressed", String(weekSelectMode));
+  }
+  const bar = $("#week-select-bar");
+  if (bar) bar.hidden = !weekSelectMode;
+  const count = selectedWeekBlockIds.size;
+  const countEl = $("#week-select-count");
+  if (countEl) countEl.textContent = count === 1 ? "1 selected" : `${count} selected`;
+  const delBtn = $("#week-delete-selected");
+  if (delBtn) {
+    delBtn.disabled = count === 0 || busy;
+    delBtn.textContent = count > 0 ? `Delete (${count})` : "Delete";
+  }
+  const allBtn = $("#week-select-all");
+  if (allBtn) {
+    allBtn.textContent = count > 0 && count === editable.length ? "Clear all" : "Select all";
+  }
+}
+
+async function deleteSelectedWeekBlocks() {
+  const ids = [...selectedWeekBlockIds];
+  if (!ids.length || busy) return;
+  const label = ids.length === 1 ? "1 selected event" : `${ids.length} selected events`;
+  if (!window.confirm(`Delete ${label}?`)) return;
+  setBusy(true);
+  syncWeekSelectUI();
+  try {
+    let deletedIds = ids;
+    if (cloudMode && cloudUser) {
+      const res = await cloudBulkDeleteScheduleBlocks(ids);
+      deletedIds = res.deletedIds ?? ids;
+    }
+    const delSet = new Set(deletedIds);
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: (latest.scheduleBlocks ?? []).filter((b) => !delSet.has(b.id))
+    }));
+    exitWeekSelectMode();
+    renderWeek();
+    notify(deletedIds.length === 1 ? "Deleted 1 event" : `Deleted ${deletedIds.length} events`);
+  } catch (err) {
+    notify(err?.message || "Couldn’t delete selected events");
+  } finally {
+    setBusy(false);
+    syncWeekSelectUI();
+  }
+}
 
 function formatDuration(startMin, endMin) {
   const diff = Math.max(0, endMin - startMin);
@@ -3490,9 +3726,15 @@ function renderWeek() {
       const blockList = element("div", "day-blocks");
       for (const s of slices) {
         const b = s.block;
-        const btn = element("button", `sched-block owner-${b.owner}${s.fromPrev ? " is-continuation" : ""}`);
+        const canSelect = weekSelectMode && !b.masked && b.weekStart === activeWeekStart;
+        const isSelected = canSelect && selectedWeekBlockIds.has(b.id);
+        const selectCls = weekSelectMode
+          ? (canSelect ? (isSelected ? " is-selectable is-selected" : " is-selectable") : " is-unselectable")
+          : "";
+        const btn = element("button", `sched-block owner-${b.owner}${s.fromPrev ? " is-continuation" : ""}${selectCls}`);
         btn.type = "button";
         btn.dataset.editBlock = b.id;
+        if (weekSelectMode) btn.setAttribute("aria-pressed", String(isSelected));
 
         const nextDayLabel = DAY_SHORT[(dow + 1) % 7];
         const prevDayLabel = DAY_SHORT[(dow + 6) % 7];
@@ -3502,6 +3744,11 @@ function renderWeek() {
         const titleText = s.fromPrev ? `${b.title} (from ${prevDayLabel})` : b.title;
 
         const main = element("span", "sched-block-main");
+        if (weekSelectMode) {
+          const check = withIcon(element("span", "sched-check"), "check");
+          check.setAttribute("aria-hidden", "true");
+          main.append(check);
+        }
         main.append(
           element("span", "sched-block-time", timeText),
           element("span", "sched-block-title", titleText)
@@ -3534,6 +3781,7 @@ function renderWeek() {
 
     daysEl.append(card);
   }
+  syncWeekSelectUI();
 }
 
 /* ------------------------------------------------------------------
@@ -3582,6 +3830,7 @@ function showCurrentPage(focus = false) {
   }
   lastPageTab = page;
 
+  if (page !== "week" && weekSelectMode) exitWeekSelectMode();
   if (page === "memories") {
     requestAnimationFrame(() => scrollToYear(activeYear, false));
   } else if (page === "week") {
@@ -3813,12 +4062,31 @@ document.addEventListener("click", (event) => {
       syncOvernightHint(false);
     }
   } else if (button.dataset.weekStep) {
+    exitWeekSelectMode();
     activeWeekStart = shiftIsoDate(activeWeekStart, Number(button.dataset.weekStep) * 7);
     renderWeek();
   } else if (button.id === "week-range-btn") {
+    exitWeekSelectMode();
     activeWeekStart = mondayOfDate(new Date());
     renderWeek();
     notify("Back to this week");
+  } else if (button.id === "week-select-btn") {
+    weekSelectMode = !weekSelectMode;
+    selectedWeekBlockIds.clear();
+    renderWeek();
+  } else if (button.id === "week-select-done") {
+    exitWeekSelectMode();
+    renderWeek();
+  } else if (button.id === "week-select-all") {
+    const editable = editableWeekBlocks();
+    if (selectedWeekBlockIds.size === editable.length) {
+      selectedWeekBlockIds.clear();
+    } else {
+      selectedWeekBlockIds = new Set(editable.map((b) => b.id));
+    }
+    renderWeek();
+  } else if (button.id === "week-delete-selected") {
+    deleteSelectedWeekBlocks();
   } else if (button.dataset.jumpDay) {
     const dayCard = document.querySelector(`[data-week-day="${button.dataset.jumpDay}"]`);
     dayCard?.scrollIntoView({ block: "nearest", behavior: motion.matches ? "instant" : "smooth" });
@@ -3837,6 +4105,16 @@ document.addEventListener("click", (event) => {
     if (!block) return;
     if (block.masked) {
       notify("Private block — only the owner can edit");
+      return;
+    }
+    if (weekSelectMode) {
+      if (block.weekStart !== activeWeekStart) {
+        notify("Switch to the previous week to delete that overnight shift");
+        return;
+      }
+      if (selectedWeekBlockIds.has(block.id)) selectedWeekBlockIds.delete(block.id);
+      else selectedWeekBlockIds.add(block.id);
+      renderWeek();
       return;
     }
     openScheduleEditor(block);
@@ -3865,6 +4143,23 @@ document.addEventListener("click", (event) => {
     openYearIndex();
   } else if (button.dataset.open === "search") {
     openSearch("all");
+  } else if (button.dataset.open === "activity") {
+    openActivity();
+  } else if (button.dataset.activityFilter) {
+    activityFilter = button.dataset.activityFilter;
+    document.querySelectorAll("[data-activity-filter]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.activityFilter === activityFilter));
+    });
+    renderActivityList();
+  } else if (button.dataset.activityMemory) {
+    closeDialog(activityDialog, true);
+    const target = state.memories.find((m) => m.id === button.dataset.activityMemory);
+    if (target) {
+      hasUserNavigatedYear = true;
+      if (location.hash !== "#memories") location.hash = "#memories";
+      scrollToYear(dateParts(target.date)[0], false);
+      openMemory(target.id);
+    }
   } else if (button.dataset.filter) {
     if (button.dataset.filter !== filter) {
       filter = button.dataset.filter;
@@ -4219,12 +4514,15 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
     if (cloudMode && cloudUser) {
       await cloudSavePartnerNote(selectedMemory.id, partnerNote);
     }
+    const nowIso = new Date().toISOString();
     await persist((latest) => ({
       ...latest,
-      memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote } : entry))
+      memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote, updatedAt: nowIso } : entry))
     }));
     selectedMemory = state.memories.find((m) => m.id === selectedMemory.id);
     renderPartnerNote(selectedMemory);
+    renderTimeline(activeYear);
+    refreshActivityBadge();
     notify(text ? "Note added" : "Note removed");
   } catch {
     notify("Could not save note");
@@ -4343,6 +4641,7 @@ form.addEventListener("submit", async (event) => {
     return;
   }
   const existing = editingId ? state.memories.find((m) => m.id === editingId) : null;
+  const nowIso = new Date().toISOString();
   const record = {
     id: editingId ?? makeId("mem"),
     title,
@@ -4353,13 +4652,16 @@ form.addEventListener("submit", async (event) => {
     place,
     milestone: $("#memory-milestone").checked,
     partnerNote: existing?.partnerNote ?? null,
-    sample: false
+    sample: false,
+    createdAt: existing?.createdAt ?? nowIso,
+    updatedAt: nowIso
   };
   setBusy(true);
   try {
     if (cloudMode && cloudUser) {
       const saved = await cloudUpsertMemory(record);
-      record.updatedAt = saved.memory?.updatedAt ?? new Date().toISOString();
+      record.createdAt = saved.memory?.createdAt ?? record.createdAt;
+      record.updatedAt = saved.memory?.updatedAt ?? nowIso;
     }
     await persist((latest) => ({
       ...latest,
@@ -4369,9 +4671,11 @@ form.addEventListener("submit", async (event) => {
     closeDialog(editor);
     if (reader.open) closeDialog(reader, true);
     filter = "all";
+    hasUserNavigatedYear = true;
     const targetYear = dateParts(record.date)[0];
     refreshHome();
     renderTimeline(targetYear, record.id);
+    refreshActivityBadge();
     if (location.hash !== "#memories") location.hash = "#memories";
     notify(record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`);
   } catch {
@@ -4394,6 +4698,7 @@ $("#delete-memory").addEventListener("click", async () => {
     if (reader.open) closeDialog(reader, true);
     refreshHome();
     renderTimeline(activeYear);
+    refreshActivityBadge();
     notify("Memory deleted");
   } catch {
     $("#editor-error").textContent = "The memory couldn’t be deleted.";
@@ -4506,6 +4811,7 @@ async function start() {
   refreshHome();
   renderTimeline(defaultTimelineYear());
   renderWeek();
+  refreshActivityBadge();
   $("#unlock-app").disabled = false;
 
   // Auto-detect Cloudflare Worker cloud backend
