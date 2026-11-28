@@ -2238,11 +2238,11 @@ async function cloudDeleteScheduleTemplate(tplId) {
   return apiFetch(`/api/schedule/templates/${encodeURIComponent(tplId)}`, { method: "DELETE" });
 }
 
-async function cloudApplyScheduleTemplate(tplId, weekStart) {
+async function cloudApplyScheduleTemplate(tplId, weekStarts) {
   return apiFetch(`/api/schedule/templates/${encodeURIComponent(tplId)}/apply`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ weekStart })
+    body: JSON.stringify({ weekStart: weekStarts[0], weekStarts })
   });
 }
 
@@ -2490,10 +2490,9 @@ async function finishCloudSignIn(user) {
 
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const LANE_START_MIN = 420;  // 07:00
-const LANE_END_MIN = 1380;   // 23:00
+const LANE_START_MIN = 0;    // 00:00 (full 24h so overnight shifts never clip)
+const LANE_END_MIN = 1440;   // 24:00
 const FREE_START_MIN = 480;  // 08:00
 const FREE_END_MIN = 1320;   // 22:00
 const MIN_FREE_WINDOW = 90;  // 1h 30m
@@ -2514,16 +2513,17 @@ function shiftIsoDate(iso, deltaDays) {
 }
 
 function formatMin(minutes) {
-  const clamped = Math.max(0, Math.min(1440, Number(minutes) || 0));
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
+  const total = Math.max(0, Number(minutes) || 0);
+  const mod = total === 1440 ? 1440 : total % 1440;
+  const h = Math.floor(mod / 60);
+  const m = mod % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 function parseTimeToMin(str) {
   const [h, m] = String(str || "09:00").split(":").map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return 540;
-  return Math.max(0, Math.min(1440, h * 60 + m));
+  return Math.max(0, Math.min(1439, h * 60 + m));
 }
 
 function formatWeekRange(weekStart) {
@@ -2541,10 +2541,59 @@ function currentUserKey() {
 
 let activeWeekStart = mondayOfDate(new Date());
 let editingBlockId = null;
+let editingBlockWeekStart = null;
 let scheduleBlockOwner = "sajid";
 
 function weekBlocksFor(weekStart = activeWeekStart) {
   return (state.scheduleBlocks ?? []).filter((b) => b.weekStart === weekStart);
+}
+
+function projectedWeekSlices(weekStart = activeWeekStart) {
+  const byDay = Array.from({ length: 7 }, () => []);
+  const prevWeekStart = shiftIsoDate(weekStart, -7);
+
+  // Project previous week's Sunday overnight shifts onto Monday morning
+  for (const b of weekBlocksFor(prevWeekStart)) {
+    if (b.dayOfWeek === 6 && b.endMin > 1440) {
+      byDay[0].push({
+        id: b.id,
+        block: b,
+        owner: b.owner,
+        startMin: 0,
+        endMin: Math.min(1440, b.endMin - 1440),
+        continuesNext: false,
+        fromPrev: true
+      });
+    }
+  }
+
+  for (const b of weekBlocksFor(weekStart)) {
+    if (b.dayOfWeek < 0 || b.dayOfWeek > 6) continue;
+    const isOvernight = b.endMin > 1440;
+    byDay[b.dayOfWeek].push({
+      id: b.id,
+      block: b,
+      owner: b.owner,
+      startMin: b.startMin,
+      endMin: isOvernight ? 1440 : b.endMin,
+      continuesNext: isOvernight,
+      fromPrev: false
+    });
+    if (isOvernight && b.dayOfWeek < 6) {
+      byDay[b.dayOfWeek + 1].push({
+        id: b.id,
+        block: b,
+        owner: b.owner,
+        startMin: 0,
+        endMin: Math.min(1440, b.endMin - 1440),
+        continuesNext: false,
+        fromPrev: true
+      });
+    }
+  }
+
+  for (const list of byDay) list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  return byDay;
 }
 
 function mergeIntervals(intervals) {
@@ -2563,8 +2612,8 @@ function mergeIntervals(intervals) {
   return merged;
 }
 
-function computeDayFreeSlots(blocks) {
-  const busy = mergeIntervals(blocks.map((b) => [b.startMin, b.endMin]));
+function computeDayFreeSlots(slices) {
+  const busy = mergeIntervals(slices.map((s) => [s.startMin, s.endMin]));
   const free = [];
   let cursor = FREE_START_MIN;
   for (const [s, e] of busy) {
@@ -2578,13 +2627,13 @@ function computeDayFreeSlots(blocks) {
   return free.filter((slot) => slot.endMin - slot.startMin >= MIN_FREE_WINDOW);
 }
 
-function computeDayClashes(blocks) {
-  const sajidBlocks = blocks.filter((b) => b.owner === "sajid");
-  const flakaBlocks = blocks.filter((b) => b.owner === "flaka");
+function computeDayClashes(slices) {
+  const sajidSlices = slices.filter((s) => s.owner === "sajid");
+  const flakaSlices = slices.filter((s) => s.owner === "flaka");
   const rawZones = [];
   const clashingIds = new Set();
-  for (const sb of sajidBlocks) {
-    for (const fb of flakaBlocks) {
+  for (const sb of sajidSlices) {
+    for (const fb of flakaSlices) {
       const start = Math.max(sb.startMin, fb.startMin);
       const end = Math.min(sb.endMin, fb.endMin);
       if (end > start) {
@@ -2611,8 +2660,26 @@ function setScheduleOwner(owner) {
   if (scheduleBlockOwner === "both") $("#schedule-private").checked = false;
 }
 
+function syncOvernightHint(autoDetect = false) {
+  const startMin = parseTimeToMin($("#schedule-start").value);
+  const endClockMin = parseTimeToMin($("#schedule-end").value);
+  const checkbox = $("#schedule-overnight");
+  if (autoDetect) {
+    checkbox.checked = endClockMin <= startMin;
+  }
+  const dow = Number($("#schedule-day").value) || 0;
+  const nextDay = DAY_SHORT[(dow + 1) % 7];
+  const hint = $("#schedule-overnight-hint");
+  if (checkbox.checked) {
+    hint.textContent = `Spills overnight into ${nextDay} until ${formatMin(endClockMin)}`;
+  } else {
+    hint.textContent = `Same day (${DAY_SHORT[dow]} ${formatMin(startMin)}–${formatMin(endClockMin)})`;
+  }
+}
+
 function openScheduleEditor(block = null, prefill = null) {
   editingBlockId = block?.id ?? null;
+  editingBlockWeekStart = block?.weekStart ?? activeWeekStart;
   scheduleForm.reset();
   $("#schedule-error").textContent = "";
   $("#schedule-heading").textContent = editingBlockId ? "Edit block" : "Add to week";
@@ -2622,9 +2689,14 @@ function openScheduleEditor(block = null, prefill = null) {
   setScheduleOwner(owner);
   $("#schedule-title").value = block?.title ?? prefill?.title ?? "";
   $("#schedule-day").value = String(block?.dayOfWeek ?? prefill?.dayOfWeek ?? ((new Date().getDay() + 6) % 7));
-  $("#schedule-start").value = formatMin(block?.startMin ?? prefill?.startMin ?? 540);
-  $("#schedule-end").value = formatMin(block?.endMin ?? prefill?.endMin ?? 1020);
+  const rawStart = block?.startMin ?? prefill?.startMin ?? 540;
+  const rawEnd = block?.endMin ?? prefill?.endMin ?? 1020;
+  const isOvernight = rawEnd > 1440;
+  $("#schedule-start").value = formatMin(rawStart);
+  $("#schedule-end").value = formatMin(isOvernight ? rawEnd - 1440 : rawEnd);
+  $("#schedule-overnight").checked = isOvernight;
   $("#schedule-private").checked = Boolean(block?.isPrivate);
+  syncOvernightHint(false);
 
   openDialog(scheduleDialog);
 }
@@ -2640,26 +2712,37 @@ function renderTemplatesList() {
   }
   for (const tpl of templates) {
     const row = element("div", "template-row");
+    const top = element("div", "template-row-top");
     const info = element("div", "template-row-info");
     const title = element("strong");
     const dot = element("i");
     dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${tpl.owner === "sajid" ? "--sajid-bar" : tpl.owner === "flaka" ? "--flaka-bar" : "--accent"});`;
     title.append(dot, document.createTextNode(tpl.name));
-    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Both";
-    const blockCount = (tpl.blocks ?? []).length;
-    info.append(title, element("small", "", `${scopeLabel} · ${blockCount} ${blockCount === 1 ? "block" : "blocks"}`));
 
-    const actions = element("div", "template-row-actions");
-    const applyBtn = element("button", "subtle", "Apply");
-    applyBtn.type = "button";
-    applyBtn.dataset.applyTemplate = tpl.id;
+    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Both";
+    const blocks = tpl.blocks ?? [];
+    const dayLabels = [...new Set(blocks.map((b) => b.dayOfWeek))].sort((a, b) => a - b).map((d) => DAY_SHORT[d]).join(", ");
+    const details = `${scopeLabel} · ${dayLabels || "Empty"} (${blocks.length} ${blocks.length === 1 ? "block" : "blocks"})`;
+    info.append(title, element("small", "", details));
+
     const delBtn = withIcon(element("button", "icon-button"), "trash");
     delBtn.type = "button";
     delBtn.setAttribute("aria-label", `Delete ${tpl.name}`);
     delBtn.dataset.deleteTemplate = tpl.id;
-    actions.append(applyBtn, delBtn);
+    top.append(info, delBtn);
 
-    row.append(info, actions);
+    const actions = element("div", "template-row-actions");
+    const applyOne = element("button", "primary", "Apply this week");
+    applyOne.type = "button";
+    applyOne.dataset.applyTemplate = tpl.id;
+    applyOne.dataset.applyWeeks = "1";
+    const applyFour = element("button", "subtle", "Next 4 weeks");
+    applyFour.type = "button";
+    applyFour.dataset.applyTemplate = tpl.id;
+    applyFour.dataset.applyWeeks = "4";
+    actions.append(applyOne, applyFour);
+
+    row.append(top, actions);
     container.append(row);
   }
 }
@@ -2675,21 +2758,16 @@ function openTemplatesDialog() {
 function renderWeek() {
   const rangeLabel = $("#week-range-label");
   const freeChips = $("#week-free-chips");
-  const miniStrip = $("#week-mini-strip");
   const daysEl = $("#week-days");
-  if (!rangeLabel || !freeChips || !miniStrip || !daysEl) return;
+  if (!rangeLabel || !freeChips || !daysEl) return;
 
   const todayIso = nowDate();
   const thisMonday = mondayOfDate(new Date());
   rangeLabel.textContent = formatWeekRange(activeWeekStart);
   $("#week-range-btn").title = activeWeekStart === thisMonday ? "Current week" : "Tap to return to this week";
 
-  const allWeekBlocks = weekBlocksFor(activeWeekStart);
-  const byDay = Array.from({ length: 7 }, () => []);
-  for (const b of allWeekBlocks) {
-    if (b.dayOfWeek >= 0 && b.dayOfWeek <= 6) byDay[b.dayOfWeek].push(b);
-  }
-  for (const list of byDay) list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  const byDay = projectedWeekSlices(activeWeekStart);
+  const hasAnySlices = byDay.some((list) => list.length > 0);
 
   // Compute shared free windows across the week (prioritising today onwards on current week)
   const freeSuggestions = [];
@@ -2708,7 +2786,7 @@ function renderWeek() {
   }
 
   freeChips.replaceChildren();
-  if (!allWeekBlocks.length) {
+  if (!hasAnySlices) {
     freeChips.append(element("p", "free-slot-empty", "Add your shifts or apply a template to instantly spot when you’re both free."));
   } else if (!freeSuggestions.length) {
     freeChips.append(element("p", "free-slot-empty", "Packed week — no 90+ minute shared windows left between 08:00 and 22:00."));
@@ -2724,30 +2802,14 @@ function renderWeek() {
     }
   }
 
-  // Render compact 7-day glance strip
-  miniStrip.replaceChildren();
   daysEl.replaceChildren();
 
   for (let dow = 0; dow < 7; dow++) {
     const dayIso = shiftIsoDate(activeWeekStart, dow);
     const [, dm, dd] = dayIso.split("-").map(Number);
     const isToday = dayIso === todayIso;
-    const blocks = byDay[dow];
-    const hasSajid = blocks.some((b) => b.owner === "sajid");
-    const hasFlaka = blocks.some((b) => b.owner === "flaka");
-    const hasBoth = blocks.some((b) => b.owner === "both");
+    const slices = byDay[dow];
 
-    const miniBtn = element("button", isToday ? "week-mini-day is-today" : "week-mini-day");
-    miniBtn.type = "button";
-    miniBtn.dataset.jumpDay = String(dow);
-    const dots = element("span", "week-mini-dots");
-    if (hasSajid) dots.append(element("i", "dot-sajid"));
-    if (hasFlaka) dots.append(element("i", "dot-flaka"));
-    if (hasBoth) dots.append(element("i", "dot-both"));
-    miniBtn.append(element("span", "", DAY_LETTERS[dow]), element("strong", "", String(dd)), dots);
-    miniStrip.append(miniBtn);
-
-    // Day card
     const card = element("article", isToday ? "week-day-card is-today" : "week-day-card");
     card.dataset.weekDay = String(dow);
 
@@ -2759,17 +2821,17 @@ function renderWeek() {
     );
     if (isToday) titleWrap.append(element("span", "today-pill", "Today"));
 
-    const { zones: clashZones, clashingIds } = computeDayClashes(blocks);
-    const freeSlots = computeDayFreeSlots(blocks);
+    const { zones: clashZones, clashingIds } = computeDayClashes(slices);
+    const freeSlots = computeDayFreeSlots(slices);
 
     const right = element("div", "week-day-right");
     let tagText = "Open";
     if (clashZones.length) {
       tagText = `${clashZones.length} ${clashZones.length === 1 ? "overlap" : "overlaps"}`;
-    } else if (blocks.length && freeSlots.length) {
+    } else if (slices.length && freeSlots.length) {
       const best = freeSlots.reduce((a, b) => (b.endMin - b.startMin > a.endMin - a.startMin ? b : a));
       tagText = `Free ${formatMin(best.startMin)}–${formatMin(best.endMin)}`;
-    } else if (blocks.length) {
+    } else if (slices.length) {
       tagText = "Busy";
     }
     const freeTag = element("span", clashZones.length ? "day-free-tag has-clash" : "day-free-tag", tagText);
@@ -2781,8 +2843,8 @@ function renderWeek() {
     head.append(titleWrap, right);
     card.append(head);
 
-    if (blocks.length) {
-      // Visual 2-lane clash bar (Top = Sajid blue, Bottom = Flaka slight pink)
+    if (slices.length) {
+      // Visual 24-hour 2-lane clash bar (Top = Sajid blue, Bottom = Flaka slight pink)
       const lanes = element("div", "day-lanes");
       lanes.setAttribute("aria-hidden", "true");
       for (const [cs, ce] of clashZones) {
@@ -2796,17 +2858,18 @@ function renderWeek() {
 
       const sajidLane = element("div", "day-lane");
       const flakaLane = element("div", "day-lane");
-      for (const b of blocks) {
-        const left = lanePercent(b.startMin);
-        const width = Math.max(2, lanePercent(b.endMin) - left);
-        if (b.owner === "sajid" || b.owner === "both") {
-          const seg = element("span", b.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-sajid");
+      for (const s of slices) {
+        const left = lanePercent(s.startMin);
+        const width = Math.max(2, lanePercent(s.endMin) - left);
+        const edgeClass = s.continuesNext ? " continues-next" : s.fromPrev ? " from-prev" : "";
+        if (s.owner === "sajid" || s.owner === "both") {
+          const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-sajid") + edgeClass);
           seg.style.left = `${left}%`;
           seg.style.width = `${width}%`;
           sajidLane.append(seg);
         }
-        if (b.owner === "flaka" || b.owner === "both") {
-          const seg = element("span", b.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-flaka");
+        if (s.owner === "flaka" || s.owner === "both") {
+          const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-flaka") + edgeClass);
           seg.style.left = `${left}%`;
           seg.style.width = `${width}%`;
           flakaLane.append(seg);
@@ -2814,24 +2877,33 @@ function renderWeek() {
       }
       const scale = element("div", "day-lane-scale");
       scale.append(
-        element("span", "", "07:00"),
+        element("span", "", "00:00"),
+        element("span", "", "06:00"),
         element("span", "", "12:00"),
-        element("span", "", "17:00"),
-        element("span", "", "22:00")
+        element("span", "", "18:00"),
+        element("span", "", "24:00")
       );
       lanes.append(sajidLane, flakaLane, scale);
       card.append(lanes);
 
       const blockList = element("div", "day-blocks");
-      for (const b of blocks) {
-        const btn = element("button", `sched-block owner-${b.owner}`);
+      for (const s of slices) {
+        const b = s.block;
+        const btn = element("button", `sched-block owner-${b.owner}${s.fromPrev ? " is-continuation" : ""}`);
         btn.type = "button";
         btn.dataset.editBlock = b.id;
 
+        const nextDayLabel = DAY_SHORT[(dow + 1) % 7];
+        const prevDayLabel = DAY_SHORT[(dow + 6) % 7];
+        const timeText = s.continuesNext
+          ? `${formatMin(b.startMin)} → ${nextDayLabel} ${formatMin(b.endMin - 1440)}`
+          : `${formatMin(s.startMin)}–${formatMin(s.endMin)}`;
+        const titleText = s.fromPrev ? `${b.title} (from ${prevDayLabel})` : b.title;
+
         const main = element("span", "sched-block-main");
         main.append(
-          element("span", "sched-block-time", `${formatMin(b.startMin)}–${formatMin(b.endMin)}`),
-          element("span", "sched-block-title", b.title)
+          element("span", "sched-block-time", timeText),
+          element("span", "sched-block-title", titleText)
         );
         const meta = element("span", "sched-block-meta");
         if (clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
@@ -3118,14 +3190,16 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.blockOwner) {
     setScheduleOwner(button.dataset.blockOwner);
   } else if (button.dataset.quickShift) {
-    const [title, startStr, endStr] = button.dataset.quickShift.split("|");
+    const [title, startStr, endStr, overnightFlag] = button.dataset.quickShift.split("|");
     if (!$("#schedule-title").value.trim()) $("#schedule-title").value = title;
     $("#schedule-start").value = startStr;
     $("#schedule-end").value = endStr;
+    $("#schedule-overnight").checked = overnightFlag === "1";
+    syncOvernightHint(false);
   } else if (button.dataset.open === "templates") {
     openTemplatesDialog();
   } else if (button.dataset.applyTemplate) {
-    applyScheduleTemplate(button.dataset.applyTemplate);
+    applyScheduleTemplate(button.dataset.applyTemplate, Number(button.dataset.applyWeeks) || 1);
   } else if (button.dataset.deleteTemplate) {
     deleteScheduleTemplate(button.dataset.deleteTemplate);
   } else if (button.dataset.mapPreset) {
@@ -3219,18 +3293,21 @@ mapDialog.addEventListener("close", () => {
   updateBottomTabs(activePageTab());
 });
 
-async function applyScheduleTemplate(tplId) {
+async function applyScheduleTemplate(tplId, weekCount = 1) {
   if (busy) return;
   const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId);
   if (!tpl) return;
+  const count = Math.max(1, Math.min(8, Number(weekCount) || 1));
+  const weekStarts = Array.from({ length: count }, (_, i) => shiftIsoDate(activeWeekStart, i * 7));
+  const weekSet = new Set(weekStarts);
   setBusy(true);
   try {
     if (cloudMode && cloudUser) {
-      const res = await cloudApplyScheduleTemplate(tplId, activeWeekStart);
+      const res = await cloudApplyScheduleTemplate(tplId, weekStarts);
       await persist((latest) => ({
         ...latest,
         scheduleBlocks: [
-          ...(latest.scheduleBlocks ?? []).filter((b) => b.weekStart !== activeWeekStart),
+          ...(latest.scheduleBlocks ?? []).filter((b) => !weekSet.has(b.weekStart)),
           ...(res.blocks ?? [])
         ]
       }));
@@ -3238,28 +3315,42 @@ async function applyScheduleTemplate(tplId) {
       const ownersToReplace = tpl.owner === "both"
         ? [...new Set((tpl.blocks ?? []).map((b) => b.owner))]
         : [tpl.owner];
-      const fresh = (tpl.blocks ?? []).map((b) => ({
-        id: makeId("blk"),
-        weekStart: activeWeekStart,
-        dayOfWeek: b.dayOfWeek,
-        startMin: b.startMin,
-        endMin: b.endMin,
-        owner: b.owner,
-        title: b.title,
-        isPrivate: Boolean(b.isPrivate),
-        masked: false
-      }));
+      const fresh = [];
+      for (const wk of weekStarts) {
+        for (const b of tpl.blocks ?? []) {
+          fresh.push({
+            id: makeId("blk"),
+            weekStart: wk,
+            dayOfWeek: b.dayOfWeek,
+            startMin: b.startMin,
+            endMin: b.endMin,
+            owner: b.owner,
+            title: b.title,
+            isPrivate: Boolean(b.isPrivate),
+            masked: false
+          });
+        }
+      }
       await persist((latest) => ({
         ...latest,
         scheduleBlocks: [
-          ...(latest.scheduleBlocks ?? []).filter((b) => !(b.weekStart === activeWeekStart && ownersToReplace.includes(b.owner))),
+          ...(latest.scheduleBlocks ?? []).filter((b) => !(weekSet.has(b.weekStart) && ownersToReplace.includes(b.owner))),
           ...fresh
         ]
       }));
     }
     templatesDialog.close();
     renderWeek();
-    notify(`Applied “${tpl.name}” to ${formatWeekRange(activeWeekStart)}`);
+    const firstDow = Math.min(...(tpl.blocks ?? []).map((b) => b.dayOfWeek));
+    if (Number.isFinite(firstDow)) {
+      requestAnimationFrame(() => {
+        document.querySelector(`[data-week-day="${firstDow}"]`)?.scrollIntoView({
+          block: "center",
+          behavior: motion.matches ? "instant" : "smooth"
+        });
+      });
+    }
+    notify(count > 1 ? `Applied “${tpl.name}” across ${count} weeks` : `Applied “${tpl.name}” to ${formatWeekRange(activeWeekStart)}`);
   } catch (err) {
     $("#template-error").textContent = err?.message || "Couldn’t apply template right now.";
   } finally {
@@ -3287,25 +3378,32 @@ async function deleteScheduleTemplate(tplId) {
   }
 }
 
+$("#schedule-start").addEventListener("change", () => syncOvernightHint(true));
+$("#schedule-end").addEventListener("change", () => syncOvernightHint(true));
+$("#schedule-day").addEventListener("change", () => syncOvernightHint(false));
+$("#schedule-overnight").addEventListener("change", () => syncOvernightHint(false));
+
 scheduleForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (busy) return;
   const title = $("#schedule-title").value.trim();
   const dayOfWeek = Number($("#schedule-day").value);
   const startMin = parseTimeToMin($("#schedule-start").value);
-  const endMin = parseTimeToMin($("#schedule-end").value);
+  const endClockMin = parseTimeToMin($("#schedule-end").value);
+  const isOvernight = $("#schedule-overnight").checked || endClockMin <= startMin;
+  const endMin = isOvernight ? 1440 + endClockMin : endClockMin;
   if (!title) {
     $("#schedule-error").textContent = "Add a label for this block.";
     $("#schedule-title").focus();
     return;
   }
-  if (endMin <= startMin) {
-    $("#schedule-error").textContent = "End time must be after start time.";
+  if (endMin <= startMin || endMin > 2880) {
+    $("#schedule-error").textContent = "Choose a valid start and end time.";
     return;
   }
   const record = {
     id: editingBlockId ?? makeId("blk"),
-    weekStart: activeWeekStart,
+    weekStart: editingBlockWeekStart ?? activeWeekStart,
     dayOfWeek,
     startMin,
     endMin,

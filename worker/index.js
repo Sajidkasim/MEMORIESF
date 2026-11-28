@@ -511,8 +511,8 @@ function validateScheduleBlock(body, id) {
   if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) throw new ResponseError(400, "Invalid day");
   const startMin = Number(body.startMin);
   const endMin = Number(body.endMin);
-  if (!Number.isInteger(startMin) || !Number.isInteger(endMin) || startMin < 0 || endMin > 1440 || endMin <= startMin) {
-    throw new ResponseError(400, "End time must be after start time");
+  if (!Number.isInteger(startMin) || !Number.isInteger(endMin) || startMin < 0 || startMin >= 1440 || endMin > 2880 || endMin <= startMin) {
+    throw new ResponseError(400, "Choose a valid start and end time");
   }
   const owner = String(body.owner || "").toLowerCase();
   if (!VALID_SCHEDULE_OWNERS.has(owner)) throw new ResponseError(400, "Invalid schedule owner");
@@ -536,7 +536,7 @@ function validateScheduleTemplate(body, id) {
     const endMin = Number(b.endMin);
     const bOwner = VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : owner;
     const title = String(b.title || "").trim().slice(0, 80);
-    if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6 || !Number.isInteger(startMin) || !Number.isInteger(endMin) || endMin <= startMin || !title) {
+    if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6 || !Number.isInteger(startMin) || !Number.isInteger(endMin) || startMin < 0 || startMin >= 1440 || endMin > 2880 || endMin <= startMin || !title) {
       throw new ResponseError(400, "Invalid block inside template");
     }
     return {
@@ -1008,13 +1008,16 @@ async function handleApi(request, env, url) {
     return json({ ok: true, id, deletedAt: now });
   }
 
-  // POST /api/schedule/templates/:id/apply
+  // POST /api/schedule/templates/:id/apply (supports single weekStart or weekStarts[])
   const schedTplApplyMatch = path.match(/^\/api\/schedule\/templates\/([a-zA-Z0-9_-]{3,80})\/apply$/);
   if (schedTplApplyMatch && method === "POST") {
     const id = schedTplApplyMatch[1];
     const body = await readJsonBody(request);
-    const weekStart = String(body.weekStart || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new ResponseError(400, "Invalid week date");
+    const rawWeeks = Array.isArray(body.weekStarts) && body.weekStarts.length
+      ? body.weekStarts
+      : (body.weekStart ? [body.weekStart] : []);
+    const weekStarts = [...new Set(rawWeeks.map((w) => String(w || "")).filter((w) => /^\d{4}-\d{2}-\d{2}$/.test(w)))].slice(0, 8);
+    if (!weekStarts.length) throw new ResponseError(400, "Invalid week date");
     const tpl = await env.DB.prepare("SELECT * FROM schedule_templates WHERE id = ? AND deleted_at IS NULL").bind(id).first();
     if (!tpl) throw new ResponseError(404, "Template not found");
 
@@ -1026,29 +1029,35 @@ async function handleApi(request, env, url) {
 
     const now = new Date().toISOString();
     const statements = [];
-    for (const o of ownersToReplace) {
-      statements.push(
-        env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE week_start = ? AND owner = ? AND deleted_at IS NULL")
-          .bind(now, user.id, now, weekStart, o)
-      );
-    }
-    for (const b of tplBlocks) {
-      const bId = `blk_${randomBase64Url(9)}`;
-      const bOwner = VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : tpl.owner;
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO schedule_blocks (
-             id, week_start, day_of_week, start_min, end_min, owner, title, is_private, updated_by, updated_at, deleted_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-        ).bind(bId, weekStart, b.dayOfWeek, b.startMin, b.endMin, bOwner, b.title, bOwner === "both" ? 0 : (b.isPrivate ? 1 : 0), user.id, now)
-      );
+    for (const weekStart of weekStarts) {
+      for (const o of ownersToReplace) {
+        statements.push(
+          env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE week_start = ? AND owner = ? AND deleted_at IS NULL")
+            .bind(now, user.id, now, weekStart, o)
+        );
+      }
+      for (const b of tplBlocks) {
+        const bId = `blk_${randomBase64Url(9)}`;
+        const bOwner = VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : tpl.owner;
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO schedule_blocks (
+               id, week_start, day_of_week, start_min, end_min, owner, title, is_private, updated_by, updated_at, deleted_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+          ).bind(bId, weekStart, b.dayOfWeek, b.startMin, b.endMin, bOwner, b.title, bOwner === "both" ? 0 : (b.isPrivate ? 1 : 0), user.id, now)
+        );
+      }
     }
     if (statements.length) await env.DB.batch(statements);
 
-    const fresh = await env.DB.prepare("SELECT * FROM schedule_blocks WHERE week_start = ? AND deleted_at IS NULL").bind(weekStart).all();
+    const placeholders = weekStarts.map(() => "?").join(", ");
+    const fresh = await env.DB.prepare(
+      `SELECT * FROM schedule_blocks WHERE week_start IN (${placeholders}) AND deleted_at IS NULL`
+    ).bind(...weekStarts).all();
     return json({
       ok: true,
-      weekStart,
+      weekStart: weekStarts[0],
+      weekStarts,
       blocks: (fresh.results ?? []).map((r) => serializeScheduleBlock(r, user.id))
     });
   }
