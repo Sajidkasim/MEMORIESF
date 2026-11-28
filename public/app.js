@@ -898,11 +898,11 @@ function updateDockControls() {
 }
 
 function renderMemoryCard(memory) {
-  const button = element("button", "memory-item");
+  const photos = memoryPhotos(memory);
+  const button = element("button", photos.length ? "memory-item has-photo" : "memory-item");
   button.type = "button";
   button.dataset.readMemory = memory.id;
 
-  const photos = memoryPhotos(memory);
   const media = element("span", photos.length ? "memory-item-media" : "memory-item-media letter-art");
   if (photos.length) {
     const img = displayImage(photos[0], "", "lazy", true);
@@ -1555,28 +1555,40 @@ function openEditor(memory = null, prefillYear = null) {
 }
 
 /* ------------------------------------------------------------------
-   Offline Places World Map
+   Artistic Interactive Places Map (Preston-Focused Leaflet + Offline Fallback)
 ------------------------------------------------------------------ */
 
+const PRESTON_CENTER = [53.7632, -2.7031];
 const knownPlaces = {
-  "Preston, UK": [53.76, -2.70],
-  "Manchester, UK": [53.48, -2.24],
-  "London, UK": [51.51, -0.13],
-  "Blackpool, UK": [53.82, -3.05],
-  "Lytham, UK": [53.74, -2.96],
-  "Lake District, UK": [54.48, -3.08],
-  "York, UK": [53.96, -1.08],
-  "Edinburgh, UK": [55.95, -3.19],
+  "Preston, UK": [53.7632, -2.7031],
+  "Avenham Park, Preston": [53.7533, -2.7042],
+  "Miller Park, Preston": [53.7536, -2.7086],
+  "Winckley Square, Preston": [53.7568, -2.7034],
+  "Preston Docks, UK": [53.7614, -2.7392],
+  "Fulwood, Preston": [53.7885, -2.7046],
+  "Penwortham, Preston": [53.7469, -2.7254],
+  "Brockholes, Preston": [53.7675, -2.6396],
+  "Beacon Fell, Lancashire": [53.8685, -2.6425],
+  "Ribble Valley, UK": [53.8547, -2.4112],
+  "Lytham St Annes, UK": [53.7386, -2.9636],
+  "Blackpool, UK": [53.8175, -3.0357],
+  "Lancaster, UK": [54.0466, -2.8007],
+  "Lake District, UK": [54.4609, -3.0886],
+  "Manchester, UK": [53.4808, -2.2426],
+  "Liverpool, UK": [53.4084, -2.9916],
+  "London, UK": [51.5074, -0.1278],
+  "York, UK": [53.9591, -1.0815],
+  "Edinburgh, UK": [55.9533, -3.1883],
   "Dorset coast, UK": [50.62, -2.26],
   "Lake Como, Italy": [45.99, 9.26],
-  "Paris, France": [48.86, 2.35],
-  "Lisbon, Portugal": [38.72, -9.14],
-  "Barcelona, Spain": [41.39, 2.17],
-  "San Francisco, USA": [37.77, -122.42],
-  "New York, USA": [40.71, -74.01],
-  "Tirana, Albania": [41.33, 19.82],
-  "Amsterdam, Netherlands": [52.37, 4.89],
-  "Istanbul, Türkiye": [41.01, 28.98]
+  "Paris, France": [48.8566, 2.3522],
+  "Lisbon, Portugal": [38.7223, -9.1393],
+  "Barcelona, Spain": [41.3874, 2.1686],
+  "San Francisco, USA": [37.7749, -122.4194],
+  "New York, USA": [40.7128, -74.006],
+  "Tirana, Albania": [41.3275, 19.8187],
+  "Amsterdam, Netherlands": [52.3676, 4.9041],
+  "Istanbul, Türkiye": [41.0082, 28.9784]
 };
 const samplePlaces = {
   slow: "Lake Como, Italy",
@@ -1585,13 +1597,22 @@ const samplePlaces = {
   harbour: "Lisbon, Portugal"
 };
 const worldBounds = [0, 0, 720, 360];
-let mapWorld = false;
+let mapPreset = "preston";
 let mapPlaces = [];
 let selectedPlaceId = "";
+let leafletMap = null;
+let leafletTileLayer = null;
+let leafletOverlayLayer = null;
+let leafletTileTheme = "";
+const leafletPinElements = new Map();
 
 function placeCoordinates(name) {
-  const match = Object.keys(knownPlaces).find((label) => label.toLowerCase() === name.toLowerCase());
-  return match ? knownPlaces[match] : null;
+  const clean = name.trim().toLowerCase();
+  if (!clean) return null;
+  const exact = Object.keys(knownPlaces).find((label) => label.toLowerCase() === clean);
+  if (exact) return knownPlaces[exact];
+  const partial = Object.keys(knownPlaces).find((label) => label.toLowerCase().startsWith(clean + ","));
+  return partial ? knownPlaces[partial] : null;
 }
 
 function placeFor(memory) {
@@ -1629,6 +1650,54 @@ function readPlaceFields() {
   return coordinates ? { name, lat: coordinates[0], lng: coordinates[1] } : { name };
 }
 
+async function lookupPlaceCoordinates() {
+  const input = $("#memory-place");
+  const btn = $("#lookup-place-btn");
+  const query = input.value.trim();
+  if (!query) {
+    notify("Type a place name first (e.g. Avenham Park, Preston)");
+    input.focus();
+    return;
+  }
+  const known = placeCoordinates(query);
+  if (known) {
+    $("#memory-latitude").value = known[0].toFixed(4);
+    $("#memory-longitude").value = known[1].toFixed(4);
+    $("#coordinate-fields").open = true;
+    notify(`Pinned ${query}`);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const params = new URLSearchParams({
+      format: "json",
+      limit: "1",
+      q: query,
+      viewbox: "-3.15,54.02,-2.28,53.58"
+    });
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      headers: { Accept: "application/json" }
+    });
+    if (!res.ok) throw new Error("Lookup unavailable");
+    const items = await res.json();
+    if (!items.length) {
+      notify("Couldn’t find that spot — try adding Preston or a town name");
+      return;
+    }
+    const lat = Number(items[0].lat);
+    const lng = Number(items[0].lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new Error("Invalid coordinates");
+    $("#memory-latitude").value = lat.toFixed(5);
+    $("#memory-longitude").value = lng.toFixed(5);
+    $("#coordinate-fields").open = true;
+    notify(`Pinned on map (${lat.toFixed(3)}, ${lng.toFixed(3)})`);
+  } catch {
+    notify("Could not look up place right now — enter coordinates manually");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function mapPoint(place) {
   return [(place.lng + 180) * 2, (90 - place.lat) * 2];
 }
@@ -1651,16 +1720,97 @@ function fittedBounds(points) {
   ];
 }
 
-function renderMap() {
+function syncLeafletTheme() {
+  if (!leafletMap || typeof L === "undefined") return;
+  const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  if (!leafletTileLayer) {
+    leafletTileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(leafletMap);
+  }
+  if (leafletTileTheme !== theme) {
+    leafletTileTheme = theme;
+    if (mapDialog.open) renderMap(false);
+  }
+}
+
+function ensureLeafletMap() {
+  if (typeof L === "undefined") return null;
+  const container = $("#leaflet-map");
+  if (!container) return null;
+  if (!leafletMap) {
+    leafletMap = L.map(container, {
+      center: PRESTON_CENTER,
+      zoom: 13,
+      minZoom: 2,
+      maxZoom: 18,
+      zoomControl: true,
+      attributionControl: false,
+      scrollWheelZoom: true
+    });
+    L.control.attribution({ prefix: false }).addTo(leafletMap);
+    leafletOverlayLayer = L.layerGroup().addTo(leafletMap);
+    $("#map-stage").classList.add("has-leaflet");
+  }
+  syncLeafletTheme();
+  return leafletMap;
+}
+
+function updateMapPresetButtons(preset) {
+  document.querySelectorAll("[data-map-preset]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.mapPreset === preset));
+  });
+}
+
+function groupedPinnedPlaces() {
   const pinGroups = new Map();
   for (const item of mapPlaces.filter(({ place }) => pinned(place))) {
     const key = `${item.place.lat},${item.place.lng}`;
     if (!pinGroups.has(key)) pinGroups.set(key, []);
     pinGroups.get(key).push(item);
   }
-  const groups = [...pinGroups.values()];
+  return [...pinGroups.values()];
+}
+
+function applyMapPreset(preset, animate = true) {
+  mapPreset = preset;
+  updateMapPresetButtons(preset);
+  const groups = groupedPinnedPlaces();
+  const duration = animate && !motion.matches ? 0.85 : 0;
+
+  if (leafletMap && typeof L !== "undefined") {
+    if (preset === "preston") {
+      if (duration) leafletMap.flyTo(PRESTON_CENTER, 13, { duration });
+      else leafletMap.setView(PRESTON_CENTER, 13, { animate: false });
+    } else if (preset === "world") {
+      if (duration) leafletMap.flyTo([36, 5], 2, { duration });
+      else leafletMap.setView([36, 5], 2, { animate: false });
+    } else if (groups.length) {
+      const bounds = L.latLngBounds(groups.map(([{ place }]) => [place.lat, place.lng]));
+      if (duration) leafletMap.flyToBounds(bounds, { padding: [40, 40], maxZoom: 13, duration });
+      else leafletMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 13, animate: false });
+    } else {
+      if (duration) leafletMap.flyTo(PRESTON_CENTER, 12, { duration });
+      else leafletMap.setView(PRESTON_CENTER, 12, { animate: false });
+    }
+    return;
+  }
+  renderSvgFallbackMap(groups);
+}
+
+function renderSvgFallbackMap(groups) {
   const points = groups.map(([{ place }]) => mapPoint(place));
-  const [left, top, width, height] = mapWorld ? worldBounds : fittedBounds(points);
+  let bounds;
+  if (mapPreset === "world") {
+    bounds = worldBounds;
+  } else if (mapPreset === "preston") {
+    const [px, py] = mapPoint({ lat: PRESTON_CENTER[0], lng: PRESTON_CENTER[1] });
+    bounds = [px - 22, py - 11, 44, 22];
+  } else {
+    bounds = fittedBounds(points);
+  }
+  const [left, top, width, height] = bounds;
   $("#places-map").setAttribute("viewBox", [left, top, width, height].join(" "));
   $("#map-route").setAttribute("d", points.slice().reverse().map(([x, y], i) => `${i ? "L " : "M "}${x} ${y}`).join(" "));
   const pins = $("#map-pins");
@@ -1679,22 +1829,77 @@ function renderMap() {
     button.setAttribute("aria-pressed", String(memory.id === selectedPlaceId));
     pins.append(button);
   });
-  $("#map-zoom").hidden = !points.length;
-  $("#map-zoom").textContent = mapWorld ? "Fit pins" : "World view";
+}
+
+function renderMap(applyView = true) {
+  const groups = groupedPinnedPlaces();
+  const map = ensureLeafletMap();
+  if (!map) {
+    renderSvgFallbackMap(groups);
+    return;
+  }
+
+  leafletOverlayLayer.clearLayers();
+  leafletPinElements.clear();
+
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const routeColor = isDark ? "#f6b3c6" : "#8a3552";
+
+  if (groups.length > 1) {
+    const routeLatLngs = groups.slice().reverse().map(([{ place }]) => [place.lat, place.lng]);
+    L.polyline(routeLatLngs, {
+      color: routeColor,
+      weight: 2.2,
+      opacity: 0.72,
+      dashArray: "5 8",
+      lineCap: "round"
+    }).addTo(leafletOverlayLayer);
+  }
+
+  const hasPinNearPreston = groups.some(([{ place }]) =>
+    Math.abs(place.lat - PRESTON_CENTER[0]) < 0.01 && Math.abs(place.lng - PRESTON_CENTER[1]) < 0.01
+  );
+  if (!hasPinNearPreston) {
+    const homeIcon = L.divIcon({
+      className: "leaflet-home-beacon-wrap",
+      html: '<div class="leaflet-home-beacon"><span class="leaflet-home-beacon-dot"></span><span>Preston</span></div>',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+    L.marker(PRESTON_CENTER, { icon: homeIcon, interactive: false, keyboard: false }).addTo(leafletOverlayLayer);
+  }
+
+  for (const items of groups) {
+    const [{ memory, place }] = items;
+    const isSelected = memory.id === selectedPlaceId;
+    const countBadge = items.length > 1 ? `<span class="leaflet-sf-count">${items.length}</span>` : "";
+    const label = items.length > 1 ? `${place.name}, ${countLabel(items.length)}` : place.name;
+    const pinIcon = L.divIcon({
+      className: "leaflet-sf-pin-wrap",
+      html: `<button type="button" class="leaflet-sf-pin${isSelected ? " is-selected" : ""}" aria-label="${label.replace(/"/g, "&quot;")}">${icon("pin")}${countBadge}</button>`,
+      iconSize: [38, 38],
+      iconAnchor: [19, 19]
+    });
+    const marker = L.marker([place.lat, place.lng], { icon: pinIcon, title: label }).addTo(leafletOverlayLayer);
+    marker.on("click", () => selectMapPlace(memory.id));
+    leafletPinElements.set(memory.id, marker);
+  }
+
+  if (applyView) applyMapPreset(mapPreset, false);
 }
 
 function openMap() {
   mapPlaces = [...state.memories].sort((a, b) => sortValue(b) - sortValue(a))
     .map((memory) => ({ memory, place: placeFor(memory) })).filter(({ place }) => place);
-  mapWorld = false;
+  const hasRealPinned = mapPlaces.some(({ memory, place }) => !memory.sample && pinned(place));
+  mapPreset = hasRealPinned ? "fit" : "preston";
   selectedPlaceId = "";
   $("#selected-place").hidden = true;
   if (typeof WORLD_LAND !== "undefined") $("#land-shape").setAttribute("d", WORLD_LAND);
-  renderMap();
   const count = new Set(mapPlaces.map(({ place }) => place.name.toLowerCase())).size;
   $("#map-summary").textContent = count
     ? `${count} ${count === 1 ? "place" : "places"} in our story`
-    : "No places yet. Add a place when editing a memory.";
+    : "Centered on Preston · Add a place to any memory";
   const list = $("#place-list");
   list.replaceChildren();
   for (const { memory, place } of mapPlaces) {
@@ -1709,7 +1914,18 @@ function openMap() {
     button.append(thumbnail, copy);
     list.append(button);
   }
+  updateBottomTabs("map");
   openDialog(mapDialog);
+  renderMap(true);
+  if (leafletMap) {
+    requestAnimationFrame(() => {
+      leafletMap.invalidateSize();
+      applyMapPreset(mapPreset, false);
+    });
+    setTimeout(() => {
+      if (mapDialog.open && leafletMap) leafletMap.invalidateSize();
+    }, 260);
+  }
 }
 
 function selectMapPlace(id) {
@@ -1729,6 +1945,15 @@ function selectMapPlace(id) {
   document.querySelectorAll("[data-place-pin]").forEach((pin) => {
     pin.setAttribute("aria-pressed", String(pin.dataset.placePin === id));
   });
+  for (const [memId, marker] of leafletPinElements) {
+    const btn = marker.getElement()?.querySelector(".leaflet-sf-pin");
+    if (btn) btn.classList.toggle("is-selected", memId === id);
+  }
+  if (leafletMap && pinned(selected.place)) {
+    const targetZoom = Math.max(leafletMap.getZoom(), 12);
+    if (!motion.matches) leafletMap.flyTo([selected.place.lat, selected.place.lng], targetZoom, { duration: 0.7 });
+    else leafletMap.setView([selected.place.lat, selected.place.lng], targetZoom, { animate: false });
+  }
 }
 
 /* ------------------------------------------------------------------
@@ -2174,6 +2399,17 @@ async function finishCloudSignIn(user) {
    Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
 ------------------------------------------------------------------ */
 
+const NAV_TABS = ["home", "memories", "map"];
+function updateBottomTabs(activeTab) {
+  const bar = $("#bottom-tabs");
+  if (!bar) return;
+  const idx = Math.max(0, NAV_TABS.indexOf(activeTab));
+  bar.style.setProperty("--tab-index", String(idx));
+  bar.querySelectorAll("[data-nav]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.nav === activeTab));
+  });
+}
+
 let lastPageWasMemories = null;
 function showCurrentPage(focus = false) {
   const showMemories = location.hash === "#memories";
@@ -2181,6 +2417,7 @@ function showCurrentPage(focus = false) {
   const memEl = $("#memories");
   homeEl.hidden = showMemories;
   memEl.hidden = !showMemories;
+  updateBottomTabs(mapDialog.open ? "map" : (showMemories ? "memories" : "home"));
 
   if (lastPageWasMemories !== null && lastPageWasMemories !== showMemories && !motion.matches) {
     const incoming = showMemories ? memEl : homeEl;
@@ -2218,6 +2455,7 @@ function applyTheme() {
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
   if (touchIcon) touchIcon.href = iconSrc;
+  syncLeafletTheme();
 }
 
 const entrance = $("#entrance");
@@ -2360,6 +2598,21 @@ document.addEventListener("click", (event) => {
 
   if (button.hasAttribute("data-close")) {
     if (!busy && !photoTask) button.closest("dialog").close();
+  } else if (button.dataset.nav) {
+    const target = button.dataset.nav;
+    if (target === "map") {
+      openMap();
+    } else if (target === "memories") {
+      if (mapDialog.open) mapDialog.close();
+      updateBottomTabs("memories");
+      if (location.hash !== "#memories") location.hash = "#memories";
+    } else {
+      if (mapDialog.open) mapDialog.close();
+      updateBottomTabs("home");
+      if (location.hash) location.hash = "";
+    }
+  } else if (button.dataset.mapPreset) {
+    applyMapPreset(button.dataset.mapPreset, true);
   } else if (button.dataset.open === "map") {
     openMap();
   } else if (button.dataset.open === "settings") {
@@ -2439,13 +2692,13 @@ $("#dismiss-anniversary-banner").addEventListener("click", () => {
 });
 
 $("#search-input").addEventListener("input", renderSearchResults);
-$("#map-zoom").addEventListener("click", () => {
-  mapWorld = !mapWorld;
-  renderMap();
-});
+$("#lookup-place-btn").addEventListener("click", lookupPlaceCoordinates);
 $("#memory-place").addEventListener("input", () => {
   $("#memory-latitude").value = "";
   $("#memory-longitude").value = "";
+});
+mapDialog.addEventListener("close", () => {
+  updateBottomTabs(location.hash === "#memories" ? "memories" : "home");
 });
 $("#edit-memory").addEventListener("click", () => openEditor(selectedMemory));
 

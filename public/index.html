@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f2ee">
+  <meta name="theme-color" content="#181116">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Ever Since">
   <meta name="description" content="Ever Since — a private memory vault for Sajid and Flaka since 2013.">
   <link rel="manifest" href="manifest.webmanifest">
@@ -14,10 +14,12 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-light-180.png" media="(prefers-color-scheme: light)">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-dark-180.png" media="(prefers-color-scheme: dark)">
   <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="styles.css?v=20261128c">
   <title>Ever Since</title>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=20261128c" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -58,16 +60,15 @@
         </span>
       </a>
       <div class="topbar-actions">
-        <button id="search-trigger" class="icon-button glass-btn" type="button" data-open="search" aria-label="Search memories" data-icon="search"></button>
-        <button id="theme-toggle" class="icon-button glass-btn" type="button" aria-label="Switch theme" data-icon="moon"></button>
-        <button class="icon-button glass-btn" type="button" data-open="settings" aria-label="Settings" data-icon="settings"></button>
+        <button id="search-trigger" class="icon-button" type="button" data-open="search" aria-label="Search memories" data-icon="search"></button>
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch theme" data-icon="moon"></button>
+        <button class="icon-button" type="button" data-open="settings" aria-label="Settings" data-icon="settings"></button>
       </div>
     </header>
 
     <main>
       <section id="home" class="home" aria-labelledby="home-title">
         <div class="hero-art">
-          <div class="hero-light" aria-hidden="true"></div>
           <div id="home-photos" class="motion-track home-photos" tabindex="0" role="region" aria-label="Together photos"></div>
           <div class="home-dots-wrap">
             <div id="home-dots" class="home-dots" role="tablist" aria-label="Photo indicator"></div>
@@ -91,17 +92,6 @@
           </div>
           <p class="since">Since <time class="anniversary-date"></time></p>
         </div>
-
-        <nav class="floating-tabbar" aria-label="Primary navigation">
-          <div class="glass-tabs">
-            <a href="#" class="tab-item is-active" aria-current="page"><span data-icon="home"></span><span>Home</span></a>
-            <a href="#memories" class="tab-item"><span data-icon="layers"></span><span>Timeline</span></a>
-            <button type="button" class="tab-item" data-open="map"><span data-icon="pin"></span><span>Places</span></button>
-          </div>
-          <button class="primary fab-add btn-shine" type="button" data-action="add" aria-label="Add memory">
-            <span data-icon="plus"></span>
-          </button>
-        </nav>
       </section>
 
       <section id="memories" class="timeline" aria-labelledby="timeline-title" hidden>
@@ -113,9 +103,14 @@
             <button type="button" data-filter="photo" aria-pressed="false">Photos</button>
             <button type="button" data-filter="letter" aria-pressed="false">Letters</button>
           </div>
-          <button class="subtle glass-btn map-pill-btn" type="button" data-open="map" aria-label="Our places map">
-            <span data-icon="pin"></span><span>Places</span>
-          </button>
+          <div class="year-pill year-pill-inline">
+            <button class="icon-button" type="button" data-year-step="-1" aria-label="Newer year" data-icon="chevron-left"></button>
+            <button id="year-index-trigger" class="year-pill-center" type="button" data-open="years" aria-label="Jump to any year">
+              <strong id="active-year-label">2026</strong>
+              <span data-icon="chevron-down"></span>
+            </button>
+            <button class="icon-button" type="button" data-year-step="1" aria-label="Older year" data-icon="chevron-right"></button>
+          </div>
         </header>
 
         <div id="anniversary-banner" class="anniversary-banner" hidden>
@@ -133,23 +128,20 @@
         </div>
 
         <div id="year-chapters" class="year-chapters" role="region" aria-label="Swipe between years" tabindex="0"></div>
-
-        <nav class="thumb-dock" aria-label="Timeline navigation">
-          <a href="#" class="icon-button glass-dock-home" aria-label="Back to Home" data-icon="home"></a>
-          <div class="year-pill">
-            <button class="icon-button" type="button" data-year-step="-1" aria-label="Newer year" data-icon="chevron-left"></button>
-            <button id="year-index-trigger" class="year-pill-center" type="button" data-open="years" aria-label="Jump to any year">
-              <strong id="active-year-label">2026</strong>
-              <span data-icon="chevron-down"></span>
-            </button>
-            <button class="icon-button" type="button" data-year-step="1" aria-label="Older year" data-icon="chevron-right"></button>
-          </div>
-          <button class="primary fab-add btn-shine" type="button" data-action="add" aria-label="Add memory">
-            <span data-icon="plus"></span>
-          </button>
-        </nav>
       </section>
     </main>
+
+    <nav class="floating-tabbar" id="floating-tabbar" aria-label="Primary navigation">
+      <div class="sliding-tabs" id="bottom-tabs" style="--tab-index: 0;">
+        <span class="tab-slider" aria-hidden="true"></span>
+        <button type="button" class="tab-item" data-nav="home" aria-pressed="true"><span data-icon="home"></span><span>Home</span></button>
+        <button type="button" class="tab-item" data-nav="memories" aria-pressed="false"><span data-icon="layers"></span><span>Timeline</span></button>
+        <button type="button" class="tab-item" data-nav="map" aria-pressed="false"><span data-icon="pin"></span><span>Places</span></button>
+      </div>
+      <button class="primary fab-add btn-shine" type="button" data-action="add" aria-label="Add memory">
+        <span data-icon="plus"></span>
+      </button>
+    </nav>
   </div>
 
   <dialog id="years-dialog" class="sheet years-sheet" tabindex="-1" aria-labelledby="years-heading">
@@ -197,11 +189,19 @@
       <div class="sheet-grabber" aria-hidden="true"><span></span></div>
       <header class="sheet-head"><h2 id="map-heading">Our places</h2><button type="button" data-close class="icon-button" aria-label="Close map" data-icon="close"></button></header>
       <div class="map-body">
-        <div class="map-stage">
-          <svg id="places-map" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path><path id="map-route"></path></svg>
-          <div id="map-pins" aria-label="Map pins"></div>
+        <div class="map-stage" id="map-stage">
+          <div id="leaflet-map" class="leaflet-art-map" aria-label="Interactive memory map"></div>
+          <svg id="places-map" class="offline-map-fallback" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path><path id="map-route"></path></svg>
+          <div id="map-pins" class="offline-map-fallback" aria-label="Map pins"></div>
         </div>
-        <div class="map-toolbar"><p id="map-summary"></p><button type="button" id="map-zoom" class="subtle">World view</button></div>
+        <div class="map-toolbar">
+          <p id="map-summary"></p>
+          <div class="map-presets" role="group" aria-label="Map zoom presets">
+            <button type="button" class="chip" data-map-preset="preston" aria-pressed="false">Preston</button>
+            <button type="button" class="chip" data-map-preset="fit" aria-pressed="true">Our pins</button>
+            <button type="button" class="chip" data-map-preset="world" aria-pressed="false">World</button>
+          </div>
+        </div>
         <div id="selected-place" class="selected-place" hidden></div>
         <div id="place-list" class="place-list"></div>
       </div>
@@ -292,14 +292,19 @@
               <input id="memory-milestone" type="checkbox">
               <span><strong>Mark as a milestone</strong><small>Highlights big moments in Search &amp; Year Index</small></span>
             </label>
-            <label>Place <span class="optional">optional</span><input id="memory-place" list="known-places" maxlength="100" placeholder="Town, city or a place you remember"><datalist id="known-places"></datalist></label>
+            <label>Place <span class="optional">optional</span>
+              <div class="place-input-row">
+                <input id="memory-place" list="known-places" maxlength="100" placeholder="e.g. Avenham Park, Preston"><datalist id="known-places"></datalist>
+                <button type="button" id="lookup-place-btn" class="subtle" title="Find exact pin on map"><span data-icon="pin"></span> Pin</button>
+              </div>
+            </label>
             <details id="coordinate-fields" class="coordinate-fields">
               <summary>Set a custom map pin</summary>
               <div class="date-fields">
                 <label>Latitude<input id="memory-latitude" type="number" step="any" min="-90" max="90" inputmode="decimal"></label>
                 <label>Longitude<input id="memory-longitude" type="number" step="any" min="-180" max="180" inputmode="decimal"></label>
               </div>
-              <p class="settings-note">Choose a suggested place or enter both coordinates to show a pin.</p>
+              <p class="settings-note">Choose a Preston/UK place, tap Pin to auto-locate, or enter coordinates.</p>
             </details>
             <label>Added by<select id="memory-input-author"><option>Sajid</option><option>Flaka</option></select></label>
           </div>
