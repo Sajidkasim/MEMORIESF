@@ -14,6 +14,7 @@ const MAX_JSON_BYTES = 256 * 1024;
 const MAX_FULL_PHOTO_BYTES = 5 * 1024 * 1024;
 const MAX_THUMB_PHOTO_BYTES = 1 * 1024 * 1024;
 const VALID_USERS = new Set(["sajid", "flaka"]);
+const VALID_SCHEDULE_OWNERS = new Set(["sajid", "flaka", "both"]);
 
 /* ------------------------------------------------------------------
    Encoding, Crypto & Cookie Helpers
@@ -459,6 +460,97 @@ function validateMemoryPayload(body, id) {
   };
 }
 
+function serializeScheduleBlock(row, viewerId) {
+  const isPrivate = Boolean(row.is_private);
+  const masked = isPrivate && row.owner !== "both" && row.owner !== viewerId;
+  return {
+    id: row.id,
+    weekStart: row.week_start,
+    dayOfWeek: row.day_of_week,
+    startMin: row.start_min,
+    endMin: row.end_min,
+    owner: row.owner,
+    title: masked ? "Busy" : row.title,
+    isPrivate,
+    masked,
+    updatedAt: row.updated_at
+  };
+}
+
+function serializeScheduleTemplate(row, viewerId) {
+  let rawBlocks = [];
+  try { rawBlocks = JSON.parse(row.blocks_json || "[]"); } catch {}
+  const blocks = Array.isArray(rawBlocks)
+    ? rawBlocks.map((b) => {
+        const isPrivate = Boolean(b.isPrivate);
+        const masked = isPrivate && b.owner !== "both" && b.owner !== viewerId;
+        return {
+          dayOfWeek: Number(b.dayOfWeek) || 0,
+          startMin: Number(b.startMin) || 540,
+          endMin: Number(b.endMin) || 1020,
+          owner: VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : row.owner,
+          title: masked ? "Busy" : String(b.title || "Busy").slice(0, 80),
+          isPrivate,
+          masked
+        };
+      })
+    : [];
+  return {
+    id: row.id,
+    name: row.name,
+    owner: row.owner,
+    blocks,
+    updatedAt: row.updated_at
+  };
+}
+
+function validateScheduleBlock(body, id) {
+  const weekStart = String(body.weekStart || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new ResponseError(400, "Invalid week date");
+  const dayOfWeek = Number(body.dayOfWeek);
+  if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) throw new ResponseError(400, "Invalid day");
+  const startMin = Number(body.startMin);
+  const endMin = Number(body.endMin);
+  if (!Number.isInteger(startMin) || !Number.isInteger(endMin) || startMin < 0 || endMin > 1440 || endMin <= startMin) {
+    throw new ResponseError(400, "End time must be after start time");
+  }
+  const owner = String(body.owner || "").toLowerCase();
+  if (!VALID_SCHEDULE_OWNERS.has(owner)) throw new ResponseError(400, "Invalid schedule owner");
+  const title = String(body.title || "").trim().slice(0, 80);
+  if (!title) throw new ResponseError(400, "Add a label for this block");
+  const isPrivate = owner === "both" ? 0 : (body.isPrivate ? 1 : 0);
+  return { id, week_start: weekStart, day_of_week: dayOfWeek, start_min: startMin, end_min: endMin, owner, title, is_private: isPrivate };
+}
+
+function validateScheduleTemplate(body, id) {
+  const name = String(body.name || "").trim().slice(0, 60);
+  if (!name) throw new ResponseError(400, "Give this template a name");
+  const owner = String(body.owner || "").toLowerCase();
+  if (!VALID_SCHEDULE_OWNERS.has(owner)) throw new ResponseError(400, "Invalid template scope");
+  if (!Array.isArray(body.blocks) || !body.blocks.length) {
+    throw new ResponseError(400, "Add at least one block before saving a template");
+  }
+  const blocks = body.blocks.slice(0, 60).map((b) => {
+    const dayOfWeek = Number(b.dayOfWeek);
+    const startMin = Number(b.startMin);
+    const endMin = Number(b.endMin);
+    const bOwner = VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : owner;
+    const title = String(b.title || "").trim().slice(0, 80);
+    if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6 || !Number.isInteger(startMin) || !Number.isInteger(endMin) || endMin <= startMin || !title) {
+      throw new ResponseError(400, "Invalid block inside template");
+    }
+    return {
+      dayOfWeek,
+      startMin,
+      endMin,
+      owner: bOwner,
+      title,
+      isPrivate: bOwner === "both" ? false : Boolean(b.isPrivate)
+    };
+  });
+  return { id, name, owner, blocks_json: JSON.stringify(blocks) };
+}
+
 /* ------------------------------------------------------------------
    API Router
 ------------------------------------------------------------------ */
@@ -780,6 +872,42 @@ async function handleApi(request, env, url) {
       else memories.push(serializeMemoryRow(row));
     }
 
+    let blockRows = [];
+    let templateRows = [];
+    try {
+      if (since) {
+        const [bRes, tRes] = await Promise.all([
+          env.DB.prepare("SELECT * FROM schedule_blocks WHERE updated_at > ? ORDER BY updated_at ASC").bind(since).all(),
+          env.DB.prepare("SELECT * FROM schedule_templates WHERE updated_at > ? ORDER BY updated_at ASC").bind(since).all()
+        ]);
+        blockRows = bRes.results ?? [];
+        templateRows = tRes.results ?? [];
+      } else {
+        const [bRes, tRes] = await Promise.all([
+          env.DB.prepare("SELECT * FROM schedule_blocks WHERE deleted_at IS NULL").all(),
+          env.DB.prepare("SELECT * FROM schedule_templates WHERE deleted_at IS NULL ORDER BY updated_at DESC").all()
+        ]);
+        blockRows = bRes.results ?? [];
+        templateRows = tRes.results ?? [];
+      }
+    } catch {
+      // Schedule tables not migrated yet on a fresh preview DB
+    }
+
+    const scheduleBlocks = [];
+    const deletedScheduleBlockIds = [];
+    for (const row of blockRows) {
+      if (row.deleted_at) deletedScheduleBlockIds.push(row.id);
+      else scheduleBlocks.push(serializeScheduleBlock(row, user.id));
+    }
+
+    const scheduleTemplates = [];
+    const deletedScheduleTemplateIds = [];
+    for (const row of templateRows) {
+      if (row.deleted_at) deletedScheduleTemplateIds.push(row.id);
+      else scheduleTemplates.push(serializeScheduleTemplate(row, user.id));
+    }
+
     return json({
       serverTime,
       incremental: Boolean(since),
@@ -794,7 +922,134 @@ async function handleApi(request, env, url) {
           }
         : null,
       memories,
-      deletedIds
+      deletedIds,
+      scheduleBlocks,
+      deletedScheduleBlockIds,
+      scheduleTemplates,
+      deletedScheduleTemplateIds
+    });
+  }
+
+  // PUT /api/schedule/blocks/:id
+  const schedBlockMatch = path.match(/^\/api\/schedule\/blocks\/([a-zA-Z0-9_-]{3,80})$/);
+  if (schedBlockMatch && method === "PUT") {
+    const id = schedBlockMatch[1];
+    const existing = await env.DB.prepare("SELECT owner, is_private FROM schedule_blocks WHERE id = ? AND deleted_at IS NULL").bind(id).first();
+    if (existing && existing.is_private && existing.owner !== "both" && existing.owner !== user.id) {
+      throw new ResponseError(403, "Only the owner can edit a private block");
+    }
+    const body = await readJsonBody(request);
+    const data = validateScheduleBlock(body, id);
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO schedule_blocks (
+         id, week_start, day_of_week, start_min, end_min, owner, title, is_private, updated_by, updated_at, deleted_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         week_start = excluded.week_start,
+         day_of_week = excluded.day_of_week,
+         start_min = excluded.start_min,
+         end_min = excluded.end_min,
+         owner = excluded.owner,
+         title = excluded.title,
+         is_private = excluded.is_private,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`
+    ).bind(
+      data.id, data.week_start, data.day_of_week, data.start_min, data.end_min,
+      data.owner, data.title, data.is_private, user.id, now
+    ).run();
+    const saved = await env.DB.prepare("SELECT * FROM schedule_blocks WHERE id = ?").bind(id).first();
+    return json({ ok: true, block: serializeScheduleBlock(saved, user.id) });
+  }
+
+  // DELETE /api/schedule/blocks/:id
+  if (schedBlockMatch && method === "DELETE") {
+    const id = schedBlockMatch[1];
+    const existing = await env.DB.prepare("SELECT owner, is_private FROM schedule_blocks WHERE id = ? AND deleted_at IS NULL").bind(id).first();
+    if (existing && existing.is_private && existing.owner !== "both" && existing.owner !== user.id) {
+      throw new ResponseError(403, "Only the owner can delete a private block");
+    }
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+      .bind(now, user.id, now, id).run();
+    return json({ ok: true, id, deletedAt: now });
+  }
+
+  // PUT /api/schedule/templates/:id
+  const schedTplMatch = path.match(/^\/api\/schedule\/templates\/([a-zA-Z0-9_-]{3,80})$/);
+  if (schedTplMatch && method === "PUT") {
+    const id = schedTplMatch[1];
+    const body = await readJsonBody(request);
+    const data = validateScheduleTemplate(body, id);
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO schedule_templates (id, name, owner, blocks_json, updated_by, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         owner = excluded.owner,
+         blocks_json = excluded.blocks_json,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`
+    ).bind(data.id, data.name, data.owner, data.blocks_json, user.id, now).run();
+    const saved = await env.DB.prepare("SELECT * FROM schedule_templates WHERE id = ?").bind(id).first();
+    return json({ ok: true, template: serializeScheduleTemplate(saved, user.id) });
+  }
+
+  // DELETE /api/schedule/templates/:id
+  if (schedTplMatch && method === "DELETE") {
+    const id = schedTplMatch[1];
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE schedule_templates SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+      .bind(now, user.id, now, id).run();
+    return json({ ok: true, id, deletedAt: now });
+  }
+
+  // POST /api/schedule/templates/:id/apply
+  const schedTplApplyMatch = path.match(/^\/api\/schedule\/templates\/([a-zA-Z0-9_-]{3,80})\/apply$/);
+  if (schedTplApplyMatch && method === "POST") {
+    const id = schedTplApplyMatch[1];
+    const body = await readJsonBody(request);
+    const weekStart = String(body.weekStart || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) throw new ResponseError(400, "Invalid week date");
+    const tpl = await env.DB.prepare("SELECT * FROM schedule_templates WHERE id = ? AND deleted_at IS NULL").bind(id).first();
+    if (!tpl) throw new ResponseError(404, "Template not found");
+
+    let tplBlocks = [];
+    try { tplBlocks = JSON.parse(tpl.blocks_json || "[]"); } catch {}
+    const ownersToReplace = tpl.owner === "both"
+      ? [...new Set(tplBlocks.map((b) => b.owner).filter((o) => VALID_SCHEDULE_OWNERS.has(o)))]
+      : [tpl.owner];
+
+    const now = new Date().toISOString();
+    const statements = [];
+    for (const o of ownersToReplace) {
+      statements.push(
+        env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE week_start = ? AND owner = ? AND deleted_at IS NULL")
+          .bind(now, user.id, now, weekStart, o)
+      );
+    }
+    for (const b of tplBlocks) {
+      const bId = `blk_${randomBase64Url(9)}`;
+      const bOwner = VALID_SCHEDULE_OWNERS.has(b.owner) ? b.owner : tpl.owner;
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO schedule_blocks (
+             id, week_start, day_of_week, start_min, end_min, owner, title, is_private, updated_by, updated_at, deleted_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        ).bind(bId, weekStart, b.dayOfWeek, b.startMin, b.endMin, bOwner, b.title, bOwner === "both" ? 0 : (b.isPrivate ? 1 : 0), user.id, now)
+      );
+    }
+    if (statements.length) await env.DB.batch(statements);
+
+    const fresh = await env.DB.prepare("SELECT * FROM schedule_blocks WHERE week_start = ? AND deleted_at IS NULL").bind(weekStart).all();
+    return json({
+      ok: true,
+      weekStart,
+      blocks: (fresh.results ?? []).map((r) => serializeScheduleBlock(r, user.id))
     });
   }
 

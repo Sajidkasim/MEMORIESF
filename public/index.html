@@ -15,11 +15,11 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-dark-180.png" media="(prefers-color-scheme: dark)">
   <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261128d">
+  <link rel="stylesheet" href="styles.css?v=20261128f">
   <title>Ever Since</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128d" defer></script>
+  <script src="app.js?v=20261128f" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -137,6 +137,41 @@
 
         <div id="year-chapters" class="year-chapters" role="region" aria-label="Swipe between years" tabindex="0"></div>
       </section>
+
+      <section id="week" class="week-page" aria-labelledby="week-title" hidden>
+        <header class="week-head">
+          <h1 id="week-title" class="sr-only" tabindex="-1">Our week</h1>
+          <div class="week-nav-pill">
+            <button class="icon-button" type="button" data-week-step="-1" aria-label="Previous week" data-icon="chevron-left"></button>
+            <button type="button" id="week-range-btn" class="week-range-btn" aria-label="Jump to this week">
+              <strong id="week-range-label">This week</strong>
+            </button>
+            <button class="icon-button" type="button" data-week-step="1" aria-label="Next week" data-icon="chevron-right"></button>
+          </div>
+          <button type="button" class="subtle week-tpl-btn" data-open="templates">
+            <span data-icon="template"></span> Templates
+          </button>
+        </header>
+
+        <div class="week-scroll" id="week-scroll">
+          <div class="week-inner">
+            <section id="week-free-strip" class="week-free-card" aria-label="When you are both free">
+              <div class="week-free-head">
+                <span class="week-free-eyebrow"><span data-icon="spark"></span> Both free</span>
+                <div class="week-legend" aria-label="Schedule colour key">
+                  <span class="legend-item is-sajid"><i></i>Sajid</span>
+                  <span class="legend-item is-flaka"><i></i>Flaka</span>
+                  <span class="legend-item is-both"><i></i>Together</span>
+                </div>
+              </div>
+              <div id="week-free-chips" class="week-free-chips"></div>
+            </section>
+
+            <div id="week-mini-strip" class="week-mini-strip" role="navigation" aria-label="Week at a glance"></div>
+            <div id="week-days" class="week-days"></div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <nav class="floating-tabbar" id="floating-tabbar" aria-label="Primary navigation">
@@ -144,9 +179,10 @@
         <span class="tab-slider" aria-hidden="true"></span>
         <button type="button" class="tab-item" data-nav="home" aria-pressed="true"><span data-icon="home"></span><span>Home</span></button>
         <button type="button" class="tab-item" data-nav="memories" aria-pressed="false"><span data-icon="layers"></span><span>Timeline</span></button>
+        <button type="button" class="tab-item" data-nav="week" aria-pressed="false"><span data-icon="calendar"></span><span>Week</span></button>
         <button type="button" class="tab-item" data-nav="map" aria-pressed="false"><span data-icon="pin"></span><span>Places</span></button>
       </div>
-      <button class="primary fab-add btn-shine" type="button" data-action="add" aria-label="Add memory">
+      <button class="primary fab-add btn-shine" id="fab-add" type="button" data-action="add" aria-label="Add">
         <span data-icon="plus"></span>
       </button>
     </nav>
@@ -382,6 +418,94 @@
       </div>
       <footer class="form-footer"><button type="submit" class="primary btn-shine">Save settings</button></footer>
     </form>
+  </dialog>
+
+  <dialog id="schedule-dialog" class="sheet schedule-sheet" tabindex="-1" aria-labelledby="schedule-heading">
+    <form id="schedule-form" class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <h2 id="schedule-heading">Add to week</h2>
+        <button type="button" data-close class="icon-button" aria-label="Close schedule editor" data-icon="close"></button>
+      </header>
+      <div class="form-body">
+        <div class="memory-filters owner-switch" id="schedule-owner-switch" role="group" aria-label="Whose schedule?">
+          <span class="sliding-pill" aria-hidden="true"></span>
+          <button type="button" data-block-owner="sajid" aria-pressed="true">Sajid</button>
+          <button type="button" data-block-owner="flaka" aria-pressed="false">Flaka</button>
+          <button type="button" data-block-owner="both" aria-pressed="false">Together</button>
+        </div>
+
+        <div class="quick-shift-row" role="group" aria-label="Quick shift times">
+          <button type="button" class="chip" data-quick-shift="Early shift|06:00|14:00">Early 6–14</button>
+          <button type="button" class="chip" data-quick-shift="Work|09:00|17:00">Day 9–17</button>
+          <button type="button" class="chip" data-quick-shift="Late shift|14:00|22:00">Late 14–22</button>
+          <button type="button" class="chip" data-quick-shift="Evening|18:00|21:00">Eve 18–21</button>
+        </div>
+
+        <label>Label
+          <input id="schedule-title" maxlength="80" required placeholder="e.g. Shift, Gym, Dinner together">
+        </label>
+
+        <label>Day
+          <select id="schedule-day">
+            <option value="0">Monday</option>
+            <option value="1">Tuesday</option>
+            <option value="2">Wednesday</option>
+            <option value="3">Thursday</option>
+            <option value="4">Friday</option>
+            <option value="5">Saturday</option>
+            <option value="6">Sunday</option>
+          </select>
+        </label>
+
+        <div class="date-fields">
+          <label>Start<span class="date-input-wrap"><input id="schedule-start" type="time" value="09:00" required></span></label>
+          <label>End<span class="date-input-wrap"><input id="schedule-end" type="time" value="17:00" required></span></label>
+        </div>
+
+        <label id="schedule-private-row" class="toggle-row">
+          <input id="schedule-private" type="checkbox">
+          <span><strong>Keep title private</strong><small>Shows only as “Busy” to the other person while still finding free slots</small></span>
+        </label>
+
+        <p class="inline-error" id="schedule-error" role="alert"></p>
+      </div>
+      <footer class="form-footer">
+        <button type="button" id="delete-schedule-block" class="text-button danger" hidden>Delete</button>
+        <button type="submit" class="primary btn-shine" id="save-schedule-block">Save block</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="templates-dialog" class="sheet templates-sheet" tabindex="-1" aria-labelledby="templates-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="templates-heading">Weekly templates</h2>
+          <p class="sheet-subtitle">Reuse your usual week, then tweak only what changes.</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close templates" data-icon="close"></button>
+      </header>
+      <div class="form-body">
+        <form id="template-save-form" class="template-save-box">
+          <label>Save current week as template
+            <input id="template-name-input" maxlength="60" required placeholder="e.g. Standard Week, Weekend Shift">
+          </label>
+          <div class="template-save-row">
+            <select id="template-scope-select" aria-label="Blocks to include">
+              <option value="sajid">Sajid’s blocks</option>
+              <option value="flaka">Flaka’s blocks</option>
+              <option value="both">Both schedules</option>
+            </select>
+            <button type="submit" class="primary">Save</button>
+          </div>
+          <p class="inline-error" id="template-error" role="alert"></p>
+        </form>
+
+        <div id="templates-list" class="templates-list"></div>
+      </div>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

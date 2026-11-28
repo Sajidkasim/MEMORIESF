@@ -24,7 +24,10 @@ const icons = {
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2m-5 0 2 2"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 1 0 7.1 7.1L13 19.1"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V20a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H4.5A1.5 1.5 0 0 1 3 20Z"/>',
-  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>'
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+  template: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 10h16M10 10v10"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -49,7 +52,10 @@ const settings = $("#settings-dialog");
 const yearsDialog = $("#years-dialog");
 const searchDialog = $("#search-dialog");
 const mapDialog = $("#map-dialog");
+const scheduleDialog = $("#schedule-dialog");
+const templatesDialog = $("#templates-dialog");
 const form = $("#memory-form");
+const scheduleForm = $("#schedule-form");
 
 function icon(name) {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
@@ -114,7 +120,9 @@ function initialState() {
     author: "Sajid",
     coverPhoto: null,
     lockEnabled: true,
-    personalised: false
+    personalised: false,
+    scheduleBlocks: [],
+    scheduleTemplates: []
   };
 }
 
@@ -288,6 +296,8 @@ async function migrateLegacyPhotos(saved) {
     author: "Sajid",
     lockEnabled: true,
     personalised: false,
+    scheduleBlocks: [],
+    scheduleTemplates: [],
     ...saved,
     coverPhoto,
     memories
@@ -2204,6 +2214,38 @@ async function cloudSaveSettings(payload) {
   });
 }
 
+async function cloudUpsertScheduleBlock(block) {
+  return apiFetch(`/api/schedule/blocks/${encodeURIComponent(block.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(block)
+  });
+}
+
+async function cloudDeleteScheduleBlock(blockId) {
+  return apiFetch(`/api/schedule/blocks/${encodeURIComponent(blockId)}`, { method: "DELETE" });
+}
+
+async function cloudUpsertScheduleTemplate(tpl) {
+  return apiFetch(`/api/schedule/templates/${encodeURIComponent(tpl.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(tpl)
+  });
+}
+
+async function cloudDeleteScheduleTemplate(tplId) {
+  return apiFetch(`/api/schedule/templates/${encodeURIComponent(tplId)}`, { method: "DELETE" });
+}
+
+async function cloudApplyScheduleTemplate(tplId, weekStart) {
+  return apiFetch(`/api/schedule/templates/${encodeURIComponent(tplId)}/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ weekStart })
+  });
+}
+
 function refreshCloudSettingsUI() {
   const box = $("#cloud-account-box");
   const logoutBtn = $("#cloud-logout-btn");
@@ -2257,6 +2299,27 @@ async function syncWithCloud(full = false) {
 
       // Keep sample memories only if cloud vault is completely empty and user hasn't cleared them
       const mergedMemories = map.size ? [...map.values()] : latest.memories;
+
+      const blockMap = new Map();
+      const latestBlocks = latest.scheduleBlocks ?? [];
+      if (data.incremental) {
+        for (const b of latestBlocks) blockMap.set(b.id, b);
+      } else {
+        for (const b of latestBlocks) if (!b.updatedAt) blockMap.set(b.id, b);
+      }
+      for (const b of data.scheduleBlocks ?? []) blockMap.set(b.id, b);
+      for (const delId of data.deletedScheduleBlockIds ?? []) blockMap.delete(delId);
+
+      const tplMap = new Map();
+      const latestTpls = latest.scheduleTemplates ?? [];
+      if (data.incremental) {
+        for (const t of latestTpls) tplMap.set(t.id, t);
+      } else {
+        for (const t of latestTpls) if (!t.updatedAt) tplMap.set(t.id, t);
+      }
+      for (const t of data.scheduleTemplates ?? []) tplMap.set(t.id, t);
+      for (const delId of data.deletedScheduleTemplateIds ?? []) tplMap.delete(delId);
+
       return {
         ...latest,
         anniversary: data.settings?.anniversary ?? latest.anniversary,
@@ -2264,12 +2327,15 @@ async function syncWithCloud(full = false) {
         lockEnabled: data.settings ? data.settings.lockEnabled : latest.lockEnabled,
         personalised: data.settings ? data.settings.personalised : latest.personalised,
         author: cloudUser.displayName,
-        memories: mergedMemories
+        memories: mergedMemories,
+        scheduleBlocks: [...blockMap.values()],
+        scheduleTemplates: [...tplMap.values()]
       };
     });
 
     refreshHome();
     renderTimeline(activeYear);
+    renderWeek();
     if (selectedMemory && reader.open) {
       const updated = state.memories.find((m) => m.id === selectedMemory.id);
       if (updated) {
@@ -2419,10 +2485,383 @@ async function finishCloudSignIn(user) {
 }
 
 /* ------------------------------------------------------------------
+   Weekly Routine, Clash View, Free Windows & Reusable Templates (D1)
+------------------------------------------------------------------ */
+
+const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LANE_START_MIN = 420;  // 07:00
+const LANE_END_MIN = 1380;   // 23:00
+const FREE_START_MIN = 480;  // 08:00
+const FREE_END_MIN = 1320;   // 22:00
+const MIN_FREE_WINDOW = 90;  // 1h 30m
+
+function isoFromUtcDate(d) {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+function mondayOfDate(date = new Date()) {
+  const day = (date.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+  const utc = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate() - day));
+  return isoFromUtcDate(utc);
+}
+
+function shiftIsoDate(iso, deltaDays) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return isoFromUtcDate(new Date(Date.UTC(y, m - 1, d + deltaDays)));
+}
+
+function formatMin(minutes) {
+  const clamped = Math.max(0, Math.min(1440, Number(minutes) || 0));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function parseTimeToMin(str) {
+  const [h, m] = String(str || "09:00").split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 540;
+  return Math.max(0, Math.min(1440, h * 60 + m));
+}
+
+function formatWeekRange(weekStart) {
+  const endIso = shiftIsoDate(weekStart, 6);
+  const [, sm, sd] = weekStart.split("-").map(Number);
+  const [, em, ed] = endIso.split("-").map(Number);
+  if (sm === em) return `${sd} – ${ed} ${SHORT_MONTHS[sm - 1]}`;
+  return `${sd} ${SHORT_MONTHS[sm - 1]} – ${ed} ${SHORT_MONTHS[em - 1]}`;
+}
+
+function currentUserKey() {
+  if (cloudUser?.id === "flaka" || state.author === "Flaka") return "flaka";
+  return "sajid";
+}
+
+let activeWeekStart = mondayOfDate(new Date());
+let editingBlockId = null;
+let scheduleBlockOwner = "sajid";
+
+function weekBlocksFor(weekStart = activeWeekStart) {
+  return (state.scheduleBlocks ?? []).filter((b) => b.weekStart === weekStart);
+}
+
+function mergeIntervals(intervals) {
+  if (!intervals.length) return [];
+  const sorted = intervals
+    .map(([s, e]) => [Math.max(0, s), Math.min(1440, e)])
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0]);
+  if (!sorted.length) return [];
+  const merged = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (sorted[i][0] <= prev[1]) prev[1] = Math.max(prev[1], sorted[i][1]);
+    else merged.push(sorted[i]);
+  }
+  return merged;
+}
+
+function computeDayFreeSlots(blocks) {
+  const busy = mergeIntervals(blocks.map((b) => [b.startMin, b.endMin]));
+  const free = [];
+  let cursor = FREE_START_MIN;
+  for (const [s, e] of busy) {
+    const cs = Math.max(FREE_START_MIN, s);
+    const ce = Math.min(FREE_END_MIN, e);
+    if (ce <= FREE_START_MIN || cs >= FREE_END_MIN) continue;
+    if (cs > cursor) free.push({ startMin: cursor, endMin: cs });
+    cursor = Math.max(cursor, ce);
+  }
+  if (cursor < FREE_END_MIN) free.push({ startMin: cursor, endMin: FREE_END_MIN });
+  return free.filter((slot) => slot.endMin - slot.startMin >= MIN_FREE_WINDOW);
+}
+
+function computeDayClashes(blocks) {
+  const sajidBlocks = blocks.filter((b) => b.owner === "sajid");
+  const flakaBlocks = blocks.filter((b) => b.owner === "flaka");
+  const rawZones = [];
+  const clashingIds = new Set();
+  for (const sb of sajidBlocks) {
+    for (const fb of flakaBlocks) {
+      const start = Math.max(sb.startMin, fb.startMin);
+      const end = Math.min(sb.endMin, fb.endMin);
+      if (end > start) {
+        rawZones.push([start, end]);
+        clashingIds.add(sb.id);
+        clashingIds.add(fb.id);
+      }
+    }
+  }
+  return { zones: mergeIntervals(rawZones), clashingIds };
+}
+
+function lanePercent(min) {
+  const clamped = Math.max(LANE_START_MIN, Math.min(LANE_END_MIN, min));
+  return ((clamped - LANE_START_MIN) / (LANE_END_MIN - LANE_START_MIN)) * 100;
+}
+
+function setScheduleOwner(owner) {
+  scheduleBlockOwner = ["sajid", "flaka", "both"].includes(owner) ? owner : "sajid";
+  const group = $("#schedule-owner-switch");
+  group.dataset.owner = scheduleBlockOwner;
+  slideChoice(group, [...group.querySelectorAll("[data-block-owner]")], scheduleBlockOwner, "blockOwner");
+  $("#schedule-private-row").hidden = scheduleBlockOwner === "both";
+  if (scheduleBlockOwner === "both") $("#schedule-private").checked = false;
+}
+
+function openScheduleEditor(block = null, prefill = null) {
+  editingBlockId = block?.id ?? null;
+  scheduleForm.reset();
+  $("#schedule-error").textContent = "";
+  $("#schedule-heading").textContent = editingBlockId ? "Edit block" : "Add to week";
+  $("#delete-schedule-block").hidden = !editingBlockId;
+
+  const owner = block?.owner ?? prefill?.owner ?? currentUserKey();
+  setScheduleOwner(owner);
+  $("#schedule-title").value = block?.title ?? prefill?.title ?? "";
+  $("#schedule-day").value = String(block?.dayOfWeek ?? prefill?.dayOfWeek ?? ((new Date().getDay() + 6) % 7));
+  $("#schedule-start").value = formatMin(block?.startMin ?? prefill?.startMin ?? 540);
+  $("#schedule-end").value = formatMin(block?.endMin ?? prefill?.endMin ?? 1020);
+  $("#schedule-private").checked = Boolean(block?.isPrivate);
+
+  openDialog(scheduleDialog);
+}
+
+function renderTemplatesList() {
+  const container = $("#templates-list");
+  if (!container) return;
+  const templates = state.scheduleTemplates ?? [];
+  container.replaceChildren();
+  if (!templates.length) {
+    container.append(element("p", "settings-note", "No templates yet. Add your usual shifts for a week, then save it above to reuse any week with 1 tap."));
+    return;
+  }
+  for (const tpl of templates) {
+    const row = element("div", "template-row");
+    const info = element("div", "template-row-info");
+    const title = element("strong");
+    const dot = element("i");
+    dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${tpl.owner === "sajid" ? "--sajid-bar" : tpl.owner === "flaka" ? "--flaka-bar" : "--accent"});`;
+    title.append(dot, document.createTextNode(tpl.name));
+    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Both";
+    const blockCount = (tpl.blocks ?? []).length;
+    info.append(title, element("small", "", `${scopeLabel} · ${blockCount} ${blockCount === 1 ? "block" : "blocks"}`));
+
+    const actions = element("div", "template-row-actions");
+    const applyBtn = element("button", "subtle", "Apply");
+    applyBtn.type = "button";
+    applyBtn.dataset.applyTemplate = tpl.id;
+    const delBtn = withIcon(element("button", "icon-button"), "trash");
+    delBtn.type = "button";
+    delBtn.setAttribute("aria-label", `Delete ${tpl.name}`);
+    delBtn.dataset.deleteTemplate = tpl.id;
+    actions.append(applyBtn, delBtn);
+
+    row.append(info, actions);
+    container.append(row);
+  }
+}
+
+function openTemplatesDialog() {
+  $("#template-error").textContent = "";
+  $("#template-name-input").value = "";
+  $("#template-scope-select").value = currentUserKey();
+  renderTemplatesList();
+  openDialog(templatesDialog);
+}
+
+function renderWeek() {
+  const rangeLabel = $("#week-range-label");
+  const freeChips = $("#week-free-chips");
+  const miniStrip = $("#week-mini-strip");
+  const daysEl = $("#week-days");
+  if (!rangeLabel || !freeChips || !miniStrip || !daysEl) return;
+
+  const todayIso = nowDate();
+  const thisMonday = mondayOfDate(new Date());
+  rangeLabel.textContent = formatWeekRange(activeWeekStart);
+  $("#week-range-btn").title = activeWeekStart === thisMonday ? "Current week" : "Tap to return to this week";
+
+  const allWeekBlocks = weekBlocksFor(activeWeekStart);
+  const byDay = Array.from({ length: 7 }, () => []);
+  for (const b of allWeekBlocks) {
+    if (b.dayOfWeek >= 0 && b.dayOfWeek <= 6) byDay[b.dayOfWeek].push(b);
+  }
+  for (const list of byDay) list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+  // Compute shared free windows across the week (prioritising today onwards on current week)
+  const freeSuggestions = [];
+  const todayDow = activeWeekStart === thisMonday ? ((new Date().getDay() + 6) % 7) : 0;
+  const dayOrder = activeWeekStart === thisMonday
+    ? [...Array.from({ length: 7 - todayDow }, (_, i) => todayDow + i), ...Array.from({ length: todayDow }, (_, i) => i)]
+    : [0, 1, 2, 3, 4, 5, 6];
+
+  for (const dow of dayOrder) {
+    const slots = computeDayFreeSlots(byDay[dow]);
+    for (const slot of slots) {
+      if (freeSuggestions.length >= 4) break;
+      freeSuggestions.push({ dow, ...slot });
+    }
+    if (freeSuggestions.length >= 4) break;
+  }
+
+  freeChips.replaceChildren();
+  if (!allWeekBlocks.length) {
+    freeChips.append(element("p", "free-slot-empty", "Add your shifts or apply a template to instantly spot when you’re both free."));
+  } else if (!freeSuggestions.length) {
+    freeChips.append(element("p", "free-slot-empty", "Packed week — no 90+ minute shared windows left between 08:00 and 22:00."));
+  } else {
+    for (const slot of freeSuggestions) {
+      const chip = element("button", "free-slot-chip");
+      chip.type = "button";
+      chip.dataset.planSlot = `${slot.dow}|${slot.startMin}|${slot.endMin}`;
+      const isAllDay = slot.startMin <= FREE_START_MIN && slot.endMin >= FREE_END_MIN;
+      const label = isAllDay ? "All day" : `${formatMin(slot.startMin)}–${formatMin(slot.endMin)}`;
+      chip.append(element("strong", "", DAY_SHORT[slot.dow]), document.createTextNode(label));
+      freeChips.append(chip);
+    }
+  }
+
+  // Render compact 7-day glance strip
+  miniStrip.replaceChildren();
+  daysEl.replaceChildren();
+
+  for (let dow = 0; dow < 7; dow++) {
+    const dayIso = shiftIsoDate(activeWeekStart, dow);
+    const [, dm, dd] = dayIso.split("-").map(Number);
+    const isToday = dayIso === todayIso;
+    const blocks = byDay[dow];
+    const hasSajid = blocks.some((b) => b.owner === "sajid");
+    const hasFlaka = blocks.some((b) => b.owner === "flaka");
+    const hasBoth = blocks.some((b) => b.owner === "both");
+
+    const miniBtn = element("button", isToday ? "week-mini-day is-today" : "week-mini-day");
+    miniBtn.type = "button";
+    miniBtn.dataset.jumpDay = String(dow);
+    const dots = element("span", "week-mini-dots");
+    if (hasSajid) dots.append(element("i", "dot-sajid"));
+    if (hasFlaka) dots.append(element("i", "dot-flaka"));
+    if (hasBoth) dots.append(element("i", "dot-both"));
+    miniBtn.append(element("span", "", DAY_LETTERS[dow]), element("strong", "", String(dd)), dots);
+    miniStrip.append(miniBtn);
+
+    // Day card
+    const card = element("article", isToday ? "week-day-card is-today" : "week-day-card");
+    card.dataset.weekDay = String(dow);
+
+    const head = element("div", "week-day-head");
+    const titleWrap = element("div", "week-day-title");
+    titleWrap.append(
+      element("strong", "", DAY_NAMES[dow]),
+      element("small", "", `${dd} ${SHORT_MONTHS[dm - 1]}`)
+    );
+    if (isToday) titleWrap.append(element("span", "today-pill", "Today"));
+
+    const { zones: clashZones, clashingIds } = computeDayClashes(blocks);
+    const freeSlots = computeDayFreeSlots(blocks);
+
+    const right = element("div", "week-day-right");
+    let tagText = "Open";
+    if (clashZones.length) {
+      tagText = `${clashZones.length} ${clashZones.length === 1 ? "overlap" : "overlaps"}`;
+    } else if (blocks.length && freeSlots.length) {
+      const best = freeSlots.reduce((a, b) => (b.endMin - b.startMin > a.endMin - a.startMin ? b : a));
+      tagText = `Free ${formatMin(best.startMin)}–${formatMin(best.endMin)}`;
+    } else if (blocks.length) {
+      tagText = "Busy";
+    }
+    const freeTag = element("span", clashZones.length ? "day-free-tag has-clash" : "day-free-tag", tagText);
+    const addBtn = withIcon(element("button", "day-add-btn"), "plus");
+    addBtn.type = "button";
+    addBtn.dataset.addForDay = String(dow);
+    addBtn.setAttribute("aria-label", `Add block to ${DAY_NAMES[dow]}`);
+    right.append(freeTag, addBtn);
+    head.append(titleWrap, right);
+    card.append(head);
+
+    if (blocks.length) {
+      // Visual 2-lane clash bar (Top = Sajid blue, Bottom = Flaka slight pink)
+      const lanes = element("div", "day-lanes");
+      lanes.setAttribute("aria-hidden", "true");
+      for (const [cs, ce] of clashZones) {
+        const left = lanePercent(cs);
+        const width = Math.max(1.5, lanePercent(ce) - left);
+        const zone = element("span", "day-clash-zone");
+        zone.style.left = `${left}%`;
+        zone.style.width = `${width}%`;
+        lanes.append(zone);
+      }
+
+      const sajidLane = element("div", "day-lane");
+      const flakaLane = element("div", "day-lane");
+      for (const b of blocks) {
+        const left = lanePercent(b.startMin);
+        const width = Math.max(2, lanePercent(b.endMin) - left);
+        if (b.owner === "sajid" || b.owner === "both") {
+          const seg = element("span", b.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-sajid");
+          seg.style.left = `${left}%`;
+          seg.style.width = `${width}%`;
+          sajidLane.append(seg);
+        }
+        if (b.owner === "flaka" || b.owner === "both") {
+          const seg = element("span", b.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-flaka");
+          seg.style.left = `${left}%`;
+          seg.style.width = `${width}%`;
+          flakaLane.append(seg);
+        }
+      }
+      const scale = element("div", "day-lane-scale");
+      scale.append(
+        element("span", "", "07:00"),
+        element("span", "", "12:00"),
+        element("span", "", "17:00"),
+        element("span", "", "22:00")
+      );
+      lanes.append(sajidLane, flakaLane, scale);
+      card.append(lanes);
+
+      const blockList = element("div", "day-blocks");
+      for (const b of blocks) {
+        const btn = element("button", `sched-block owner-${b.owner}`);
+        btn.type = "button";
+        btn.dataset.editBlock = b.id;
+
+        const main = element("span", "sched-block-main");
+        main.append(
+          element("span", "sched-block-time", `${formatMin(b.startMin)}–${formatMin(b.endMin)}`),
+          element("span", "sched-block-title", b.title)
+        );
+        const meta = element("span", "sched-block-meta");
+        if (clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
+        if (b.isPrivate) meta.append(withIcon(element("span", "sched-lock-icon"), "lock"));
+        const ownerName = b.owner === "sajid" ? "Sajid" : b.owner === "flaka" ? "Flaka" : "Together";
+        meta.append(element("span", "sched-owner-tag", ownerName));
+
+        btn.append(main, meta);
+        blockList.append(btn);
+      }
+      card.append(blockList);
+    } else {
+      card.append(element("p", "day-open-note", "Open all day"));
+    }
+
+    daysEl.append(card);
+  }
+}
+
+/* ------------------------------------------------------------------
    Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
 ------------------------------------------------------------------ */
 
-const NAV_TABS = ["home", "memories", "map"];
+const NAV_TABS = ["home", "memories", "week", "map"];
+function activePageTab() {
+  if (location.hash === "#memories") return "memories";
+  if (location.hash === "#week") return "week";
+  return "home";
+}
+
 function updateBottomTabs(activeTab) {
   const bar = $("#bottom-tabs");
   if (!bar) return;
@@ -2433,30 +2872,39 @@ function updateBottomTabs(activeTab) {
   });
 }
 
-let lastPageWasMemories = null;
+let lastPageTab = null;
 function showCurrentPage(focus = false) {
-  const showMemories = location.hash === "#memories";
+  const page = activePageTab();
   const homeEl = $("#home");
   const memEl = $("#memories");
-  homeEl.hidden = showMemories;
-  memEl.hidden = !showMemories;
-  updateBottomTabs(mapDialog.open ? "map" : (showMemories ? "memories" : "home"));
+  const weekEl = $("#week");
+  homeEl.hidden = page !== "home";
+  memEl.hidden = page !== "memories";
+  weekEl.hidden = page !== "week";
+  updateBottomTabs(mapDialog.open ? "map" : page);
 
-  if (lastPageWasMemories !== null && lastPageWasMemories !== showMemories && !motion.matches) {
-    const incoming = showMemories ? memEl : homeEl;
-    const animClass = showMemories ? "view-enter-forward" : "view-enter-back";
+  const fab = $("#fab-add");
+  if (fab) fab.setAttribute("aria-label", page === "week" ? "Add to week" : "Add memory");
+
+  if (lastPageTab !== null && lastPageTab !== page && !motion.matches) {
+    const incoming = page === "memories" ? memEl : page === "week" ? weekEl : homeEl;
+    const forward = NAV_TABS.indexOf(page) > NAV_TABS.indexOf(lastPageTab);
+    const animClass = forward ? "view-enter-forward" : "view-enter-back";
     incoming.classList.remove("view-enter-forward", "view-enter-back");
     void incoming.offsetWidth;
     incoming.classList.add(animClass);
   }
-  lastPageWasMemories = showMemories;
+  lastPageTab = page;
 
-  if (showMemories) {
+  if (page === "memories") {
     requestAnimationFrame(() => scrollToYear(activeYear, false));
+  } else if (page === "week") {
+    renderWeek();
   }
   if (focus) {
     window.scrollTo(0, 0);
-    $(showMemories ? "#timeline-title" : "#home-title").focus({ preventScroll: true });
+    const targetHeading = page === "memories" ? "#timeline-title" : page === "week" ? "#week-title" : "#home-title";
+    $(targetHeading)?.focus({ preventScroll: true });
   }
   syncClock();
 }
@@ -2629,11 +3077,56 @@ document.addEventListener("click", (event) => {
       if (mapDialog.open) mapDialog.close();
       updateBottomTabs("memories");
       if (location.hash !== "#memories") location.hash = "#memories";
+    } else if (target === "week") {
+      if (mapDialog.open) mapDialog.close();
+      updateBottomTabs("week");
+      if (location.hash !== "#week") location.hash = "#week";
     } else {
       if (mapDialog.open) mapDialog.close();
       updateBottomTabs("home");
       if (location.hash) location.hash = "";
     }
+  } else if (button.dataset.weekStep) {
+    activeWeekStart = shiftIsoDate(activeWeekStart, Number(button.dataset.weekStep) * 7);
+    renderWeek();
+  } else if (button.id === "week-range-btn") {
+    activeWeekStart = mondayOfDate(new Date());
+    renderWeek();
+    notify("Back to this week");
+  } else if (button.dataset.jumpDay) {
+    const dayCard = document.querySelector(`[data-week-day="${button.dataset.jumpDay}"]`);
+    dayCard?.scrollIntoView({ block: "nearest", behavior: motion.matches ? "instant" : "smooth" });
+  } else if (button.dataset.addForDay) {
+    openScheduleEditor(null, { dayOfWeek: Number(button.dataset.addForDay) });
+  } else if (button.dataset.planSlot) {
+    const [dow, sMin, eMin] = button.dataset.planSlot.split("|").map(Number);
+    openScheduleEditor(null, {
+      owner: "both",
+      dayOfWeek: dow,
+      startMin: sMin,
+      endMin: Math.min(eMin, sMin + 180)
+    });
+  } else if (button.dataset.editBlock) {
+    const block = (state.scheduleBlocks ?? []).find((b) => b.id === button.dataset.editBlock);
+    if (!block) return;
+    if (block.masked) {
+      notify("Private block — only the owner can edit");
+      return;
+    }
+    openScheduleEditor(block);
+  } else if (button.dataset.blockOwner) {
+    setScheduleOwner(button.dataset.blockOwner);
+  } else if (button.dataset.quickShift) {
+    const [title, startStr, endStr] = button.dataset.quickShift.split("|");
+    if (!$("#schedule-title").value.trim()) $("#schedule-title").value = title;
+    $("#schedule-start").value = startStr;
+    $("#schedule-end").value = endStr;
+  } else if (button.dataset.open === "templates") {
+    openTemplatesDialog();
+  } else if (button.dataset.applyTemplate) {
+    applyScheduleTemplate(button.dataset.applyTemplate);
+  } else if (button.dataset.deleteTemplate) {
+    deleteScheduleTemplate(button.dataset.deleteTemplate);
   } else if (button.dataset.mapPreset) {
     applyMapPreset(button.dataset.mapPreset, true);
   } else if (button.dataset.open === "map") {
@@ -2666,7 +3159,8 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.readMemory) {
     openMemory(button.dataset.readMemory);
   } else if (button.dataset.action === "add") {
-    openEditor(null, activeYear);
+    if (activePageTab() === "week") openScheduleEditor();
+    else openEditor(null, activeYear);
   } else if (button.dataset.addForYear) {
     openEditor(null, Number(button.dataset.addForYear));
   } else if (button.dataset.format) {
@@ -2721,7 +3215,191 @@ $("#memory-place").addEventListener("input", () => {
   $("#memory-longitude").value = "";
 });
 mapDialog.addEventListener("close", () => {
-  updateBottomTabs(location.hash === "#memories" ? "memories" : "home");
+  updateBottomTabs(activePageTab());
+});
+
+async function applyScheduleTemplate(tplId) {
+  if (busy) return;
+  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId);
+  if (!tpl) return;
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) {
+      const res = await cloudApplyScheduleTemplate(tplId, activeWeekStart);
+      await persist((latest) => ({
+        ...latest,
+        scheduleBlocks: [
+          ...(latest.scheduleBlocks ?? []).filter((b) => b.weekStart !== activeWeekStart),
+          ...(res.blocks ?? [])
+        ]
+      }));
+    } else {
+      const ownersToReplace = tpl.owner === "both"
+        ? [...new Set((tpl.blocks ?? []).map((b) => b.owner))]
+        : [tpl.owner];
+      const fresh = (tpl.blocks ?? []).map((b) => ({
+        id: makeId("blk"),
+        weekStart: activeWeekStart,
+        dayOfWeek: b.dayOfWeek,
+        startMin: b.startMin,
+        endMin: b.endMin,
+        owner: b.owner,
+        title: b.title,
+        isPrivate: Boolean(b.isPrivate),
+        masked: false
+      }));
+      await persist((latest) => ({
+        ...latest,
+        scheduleBlocks: [
+          ...(latest.scheduleBlocks ?? []).filter((b) => !(b.weekStart === activeWeekStart && ownersToReplace.includes(b.owner))),
+          ...fresh
+        ]
+      }));
+    }
+    templatesDialog.close();
+    renderWeek();
+    notify(`Applied “${tpl.name}” to ${formatWeekRange(activeWeekStart)}`);
+  } catch (err) {
+    $("#template-error").textContent = err?.message || "Couldn’t apply template right now.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteScheduleTemplate(tplId) {
+  if (busy) return;
+  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId);
+  if (!tpl || !window.confirm(`Delete template “${tpl.name}”?`)) return;
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) await cloudDeleteScheduleTemplate(tplId);
+    await persist((latest) => ({
+      ...latest,
+      scheduleTemplates: (latest.scheduleTemplates ?? []).filter((t) => t.id !== tplId)
+    }));
+    renderTemplatesList();
+    notify("Template removed");
+  } catch {
+    $("#template-error").textContent = "Couldn’t delete template.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+scheduleForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  const title = $("#schedule-title").value.trim();
+  const dayOfWeek = Number($("#schedule-day").value);
+  const startMin = parseTimeToMin($("#schedule-start").value);
+  const endMin = parseTimeToMin($("#schedule-end").value);
+  if (!title) {
+    $("#schedule-error").textContent = "Add a label for this block.";
+    $("#schedule-title").focus();
+    return;
+  }
+  if (endMin <= startMin) {
+    $("#schedule-error").textContent = "End time must be after start time.";
+    return;
+  }
+  const record = {
+    id: editingBlockId ?? makeId("blk"),
+    weekStart: activeWeekStart,
+    dayOfWeek,
+    startMin,
+    endMin,
+    owner: scheduleBlockOwner,
+    title,
+    isPrivate: scheduleBlockOwner === "both" ? false : $("#schedule-private").checked,
+    masked: false
+  };
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) {
+      const saved = await cloudUpsertScheduleBlock(record);
+      Object.assign(record, saved.block);
+    }
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: [...(latest.scheduleBlocks ?? []).filter((b) => b.id !== record.id), record]
+    }));
+    scheduleDialog.close();
+    renderWeek();
+    notify(editingBlockId ? "Block updated" : `Added to ${DAY_SHORT[dayOfWeek]}`);
+  } catch (err) {
+    $("#schedule-error").textContent = err?.message || "Couldn’t save block right now.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#delete-schedule-block").addEventListener("click", async () => {
+  if (busy || !editingBlockId) return;
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) await cloudDeleteScheduleBlock(editingBlockId);
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: (latest.scheduleBlocks ?? []).filter((b) => b.id !== editingBlockId)
+    }));
+    scheduleDialog.close();
+    renderWeek();
+    notify("Block deleted");
+  } catch (err) {
+    $("#schedule-error").textContent = err?.message || "Couldn’t delete block.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#template-save-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  $("#template-error").textContent = "";
+  const name = $("#template-name-input").value.trim();
+  const scope = $("#template-scope-select").value;
+  if (!name) {
+    $("#template-error").textContent = "Give this template a name.";
+    return;
+  }
+  const sourceBlocks = weekBlocksFor(activeWeekStart)
+    .filter((b) => !b.masked && (scope === "both" || b.owner === scope))
+    .map((b) => ({
+      dayOfWeek: b.dayOfWeek,
+      startMin: b.startMin,
+      endMin: b.endMin,
+      owner: b.owner,
+      title: b.title,
+      isPrivate: Boolean(b.isPrivate)
+    }));
+  if (!sourceBlocks.length) {
+    $("#template-error").textContent = `No ${scope === "both" ? "" : `${scope === "sajid" ? "Sajid" : "Flaka"} `}blocks in this week yet to save.`;
+    return;
+  }
+  const tpl = {
+    id: makeId("tpl"),
+    name,
+    owner: scope,
+    blocks: sourceBlocks
+  };
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) {
+      const saved = await cloudUpsertScheduleTemplate(tpl);
+      Object.assign(tpl, saved.template);
+    }
+    await persist((latest) => ({
+      ...latest,
+      scheduleTemplates: [tpl, ...(latest.scheduleTemplates ?? []).filter((t) => t.id !== tpl.id)]
+    }));
+    $("#template-name-input").value = "";
+    renderTemplatesList();
+    notify(`Saved template “${name}”`);
+  } catch (err) {
+    $("#template-error").textContent = err?.message || "Couldn’t save template.";
+  } finally {
+    setBusy(false);
+  }
 });
 $("#edit-memory").addEventListener("click", () => openEditor(selectedMemory));
 
@@ -3062,6 +3740,7 @@ async function start() {
 
   refreshHome();
   renderTimeline(CURRENT_YEAR);
+  renderWeek();
   $("#unlock-app").disabled = false;
 
   // Auto-detect Cloudflare Worker cloud backend
