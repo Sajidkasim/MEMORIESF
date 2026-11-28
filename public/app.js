@@ -293,7 +293,6 @@ async function migrateLegacyPhotos(saved) {
   }
   const coverPhoto = saved.coverPhoto ? await migrateRef(saved.coverPhoto) : null;
   const merged = {
-    anniversary: DEFAULT_ANNIVERSARY,
     author: "Sajid",
     lockEnabled: true,
     personalised: false,
@@ -301,6 +300,7 @@ async function migrateLegacyPhotos(saved) {
     scheduleTemplates: [],
     hearts: { sajid: 0, flaka: 0 },
     ...saved,
+    anniversary: DEFAULT_ANNIVERSARY,
     coverPhoto,
     memories
   };
@@ -552,15 +552,38 @@ function setBusy(value) {
 ------------------------------------------------------------------ */
 
 function syncSheetScale() {
-  const anySheetOpen = [...document.querySelectorAll("dialog.sheet")].some((d) => d.open);
+  const anySheetOpen = [...document.querySelectorAll("dialog.sheet")].some((d) => d.open && !d.classList.contains("is-closing"));
   document.body.classList.toggle("sheet-open", anySheetOpen);
 }
 
 function openDialog(dialog, focusEl = null) {
-  dialog.showModal();
+  if (!dialog) return;
+  dialog.classList.remove("is-closing");
+  if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   syncSheetScale();
   (focusEl || dialog).focus({ preventScroll: true });
+}
+
+function closeDialog(dialog, instant = false) {
+  if (!dialog || !dialog.open) return;
+  if (instant || motion.matches) {
+    dialog.classList.remove("is-closing");
+    dialog.close();
+    return;
+  }
+  if (dialog.classList.contains("is-closing")) return;
+  dialog.classList.add("is-closing");
+  syncSheetScale();
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    dialog.classList.remove("is-closing");
+    if (dialog.open) dialog.close();
+  };
+  dialog.addEventListener("animationend", finish, { once: true });
+  setTimeout(finish, 300);
 }
 
 function carousel(track, onSelect) {
@@ -2107,18 +2130,47 @@ function renderCoverPreview(ref) {
   $("#remove-cover-photo").hidden = !ref;
 }
 
+function canAccessSettings() {
+  return !cloudMode || !cloudUser || cloudUser.id === "sajid";
+}
+
+function syncSettingsVisibility() {
+  const trigger = $("#settings-trigger");
+  if (trigger) trigger.hidden = !canAccessSettings();
+}
+
 function openSettings() {
+  if (!canAccessSettings()) return;
   pendingCoverPhoto = undefined;
-  $("#settings-date").min = "1980-01-01";
-  $("#settings-date").max = `${CURRENT_YEAR}-12-31`;
-  $("#settings-date").value = state.anniversary;
-  $("#settings-author").value = state.author;
-  $("#settings-lock-enabled").checked = state.lockEnabled !== false;
   $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
   $("#settings-error").textContent = "";
   refreshCloudSettingsUI();
   renderCoverPreview(state.coverPhoto);
   openDialog(settings);
+}
+
+async function saveCoverPhotoNow(coverPhoto) {
+  if (busy) return;
+  setBusy(true);
+  $("#settings-error").textContent = "";
+  try {
+    if (cloudMode && cloudUser) {
+      await cloudSaveSettings({ coverPhoto, lockEnabled: state.lockEnabled, personalised: true });
+    }
+    await persist((latest) => ({
+      ...latest,
+      anniversary: DEFAULT_ANNIVERSARY,
+      coverPhoto,
+      personalised: true
+    }));
+    renderCoverPreview(coverPhoto);
+    refreshHome();
+    notify(coverPhoto ? "Home background updated" : "Home background reset");
+  } catch {
+    $("#settings-error").textContent = "Couldn’t update the Home background right now.";
+  } finally {
+    setBusy(false);
+  }
 }
 
 function downloadFile(filename, content, mimeType) {
@@ -2240,7 +2292,7 @@ async function importVaultBackup(file) {
     if (cloudMode && cloudUser) {
       await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled: state.lockEnabled, personalised: true });
     }
-    settings.close();
+    closeDialog(settings);
     refreshHome();
     renderTimeline(activeYear);
     notify(`Restored ${countLabel(restoredMemories.length)}`);
@@ -2350,28 +2402,26 @@ async function cloudApplyScheduleTemplate(tplId, weekStarts) {
 }
 
 function refreshCloudSettingsUI() {
+  syncSettingsVisibility();
   const box = $("#cloud-account-box");
   const logoutBtn = $("#cloud-logout-btn");
   const lockBtn = $("#lock-vault-btn");
-  const lockVeilSetting = $("#lock-veil-setting");
   const note = $("#storage-mode-note");
   if (!cloudMode || !cloudUser) {
     box.hidden = true;
     logoutBtn.hidden = true;
     lockBtn.hidden = false;
-    lockVeilSetting.hidden = false;
-    note.textContent = "Personalise Ever Since. Photos and stories are stored privately in this browser’s IndexedDB.";
+    if (note) note.textContent = "Local vault · stored privately in this browser";
     return;
   }
   box.hidden = false;
   logoutBtn.hidden = false;
   lockBtn.hidden = true;
-  lockVeilSetting.hidden = true;
-  note.textContent = "Private shared cloud vault active. Photos and stories sync securely between Sajid and Flaka.";
+  if (note) note.textContent = `Private cloud vault · ${cloudUser.displayName}`;
   $("#cloud-user-label").textContent = `Signed in as ${cloudUser.displayName}`;
   $("#cloud-sync-status").textContent = lastSyncedAt
-    ? `Synced · ${cloudPasskeyCount ? `${cloudPasskeyCount} Face ID Passkey` : "Signed in for 90 days"}`
-    : "Connected to private vault";
+    ? `Synced · ${cloudPasskeyCount ? `${cloudPasskeyCount} Face ID Passkey` : "90-day session"}`
+    : "Synced across both phones";
 
   const localOnly = state.memories.filter((m) => !m.sample && !m.updatedAt);
   const uploadBtn = $("#upload-local-btn");
@@ -2425,7 +2475,7 @@ async function syncWithCloud(full = false) {
 
       return {
         ...latest,
-        anniversary: data.settings?.anniversary ?? latest.anniversary,
+        anniversary: DEFAULT_ANNIVERSARY,
         coverPhoto: data.settings?.coverPhoto ?? latest.coverPhoto,
         lockEnabled: data.settings ? data.settings.lockEnabled : latest.lockEnabled,
         personalised: data.settings ? data.settings.personalised : latest.personalised,
@@ -3145,6 +3195,7 @@ function revealVault(animate = true) {
   entrance.hidden = true;
   const shell = $("#app-shell");
   shell.hidden = shell.inert = false;
+  syncSettingsVisibility();
   if (animate && !motion.matches) {
     shell.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], {
       duration: 340,
@@ -3251,21 +3302,21 @@ document.addEventListener("click", (event) => {
   if (!button) return;
 
   if (button.hasAttribute("data-close")) {
-    if (!busy && !photoTask) button.closest("dialog").close();
+    if (!busy && !photoTask) closeDialog(button.closest("dialog"));
   } else if (button.dataset.nav) {
     const target = button.dataset.nav;
     if (target === "map") {
       openMap();
     } else if (target === "memories") {
-      if (mapDialog.open) mapDialog.close();
+      if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("memories");
       if (location.hash !== "#memories") location.hash = "#memories";
     } else if (target === "week") {
-      if (mapDialog.open) mapDialog.close();
+      if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("week");
       if (location.hash !== "#week") location.hash = "#week";
     } else {
-      if (mapDialog.open) mapDialog.close();
+      if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("home");
       if (location.hash) location.hash = "";
     }
@@ -3333,7 +3384,7 @@ document.addEventListener("click", (event) => {
     const next = yearList[yearList.indexOf(activeYear) + Number(button.dataset.yearStep)];
     if (next) scrollToYear(next, true);
   } else if (button.dataset.jumpYear) {
-    yearsDialog.close();
+    closeDialog(yearsDialog);
     scrollToYear(Number(button.dataset.jumpYear), false);
   } else if (button.dataset.who) {
     setSelectedWho(button.dataset.who);
@@ -3449,7 +3500,7 @@ async function applyScheduleTemplate(tplId, weekCount = 1) {
         ]
       }));
     }
-    templatesDialog.close();
+    closeDialog(templatesDialog);
     renderWeek();
     const firstDow = Math.min(...(tpl.blocks ?? []).map((b) => b.dayOfWeek));
     if (Number.isFinite(firstDow)) {
@@ -3532,7 +3583,7 @@ scheduleForm.addEventListener("submit", async (event) => {
       ...latest,
       scheduleBlocks: [...(latest.scheduleBlocks ?? []).filter((b) => b.id !== record.id), record]
     }));
-    scheduleDialog.close();
+    closeDialog(scheduleDialog);
     renderWeek();
     notify(editingBlockId ? "Block updated" : `Added to ${DAY_SHORT[dayOfWeek]}`);
   } catch (err) {
@@ -3551,7 +3602,7 @@ $("#delete-schedule-block").addEventListener("click", async () => {
       ...latest,
       scheduleBlocks: (latest.scheduleBlocks ?? []).filter((b) => b.id !== editingBlockId)
     }));
-    scheduleDialog.close();
+    closeDialog(scheduleDialog);
     renderWeek();
     notify("Block deleted");
   } catch (err) {
@@ -3653,7 +3704,13 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
 
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("cancel", (event) => {
-    if (busy || photoTask) event.preventDefault();
+    event.preventDefault();
+    if (!busy && !photoTask) closeDialog(dialog);
+  });
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog && dialog.classList.contains("sheet") && !busy && !photoTask) {
+      closeDialog(dialog);
+    }
   });
   dialog.addEventListener("close", syncSheetScale);
 });
@@ -3778,8 +3835,8 @@ form.addEventListener("submit", async (event) => {
       memories: [...latest.memories.filter((entry) => entry.id !== record.id), record]
     }));
     clearEditorDraft();
-    editor.close();
-    if (reader.open) reader.close();
+    closeDialog(editor);
+    if (reader.open) closeDialog(reader, true);
     filter = "all";
     const targetYear = dateParts(record.date)[0];
     refreshHome();
@@ -3802,8 +3859,8 @@ $("#delete-memory").addEventListener("click", async () => {
   try {
     if (cloudMode && cloudUser) await cloudDeleteMemory(editingId);
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
-    editor.close();
-    if (reader.open) reader.close();
+    closeDialog(editor);
+    if (reader.open) closeDialog(reader, true);
     refreshHome();
     renderTimeline(activeYear);
     notify("Memory deleted");
@@ -3820,16 +3877,14 @@ $("#cover-photo-input").addEventListener("change", async (event) => {
   if (!file || busy) return;
   try {
     const { ref } = await processPhotoFile(file);
-    pendingCoverPhoto = ref;
-    renderCoverPreview(ref);
+    await saveCoverPhotoNow(ref);
   } catch {
     $("#settings-error").textContent = "That photo couldn’t be opened. Try a JPG or PNG copy.";
   }
 });
 
-$("#remove-cover-photo").addEventListener("click", () => {
-  pendingCoverPhoto = null;
-  renderCoverPreview(null);
+$("#remove-cover-photo").addEventListener("click", async () => {
+  await saveCoverPhotoNow(null);
 });
 
 $("#export-ics").addEventListener("click", exportAnniversaryIcs);
@@ -3869,7 +3924,7 @@ $("#cloud-logout-btn").addEventListener("click", async () => {
   try {
     await apiFetch("/api/auth/logout", { method: "POST" });
     cloudUser = null;
-    settings.close();
+    closeDialog(settings, true);
     showAuthGate();
   } finally {
     setBusy(false);
@@ -3886,43 +3941,12 @@ $("#entrance-passkey-btn").addEventListener("click", async () => {
   }
 });
 
-$("#settings-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (busy) return;
-  setBusy(true);
-  try {
-    const anniversary = $("#settings-date").value;
-    const author = $("#settings-author").value;
-    const lockEnabled = $("#settings-lock-enabled").checked;
-    const coverPhoto = pendingCoverPhoto === undefined ? state.coverPhoto : pendingCoverPhoto;
-    if (cloudMode && cloudUser) {
-      await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled, personalised: true });
-    }
-    await persist((latest) => ({
-      ...latest,
-      anniversary,
-      author,
-      lockEnabled,
-      coverPhoto,
-      personalised: true
-    }));
-    settings.close();
-    refreshHome();
-    renderTimeline(activeYear);
-    notify("Settings saved");
-  } catch {
-    $("#settings-error").textContent = "Couldn’t save your settings right now.";
-  } finally {
-    setBusy(false);
-  }
-});
-
 $("#clear-samples").addEventListener("click", async () => {
   if (busy || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
   setBusy(true);
   try {
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => !entry.sample) }));
-    settings.close();
+    closeDialog(settings);
     refreshHome();
     renderTimeline(activeYear);
     notify("Sample memories removed");

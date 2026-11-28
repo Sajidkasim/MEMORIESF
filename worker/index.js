@@ -1156,18 +1156,17 @@ async function handleApi(request, env, url) {
     return json({ ok: true, id, partnerNote: text ? { author, text } : null, updatedAt: now });
   }
 
-  // PUT /api/settings
+  // PUT /api/settings (Sajid-only; anniversary date is permanent in code)
   if (method === "PUT" && path === "/api/settings") {
+    if (user.id !== "sajid") throw new ResponseError(403, "Vault settings are managed by Sajid");
     const body = await readJsonBody(request);
-    const anniversary = String(body.anniversary || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(anniversary)) throw new ResponseError(400, "Invalid anniversary date");
     const coverPhoto = body.coverPhoto ? String(body.coverPhoto).slice(0, 160) : null;
     const lockEnabled = body.lockEnabled === false ? 0 : 1;
     const personalised = body.personalised ? 1 : 0;
     const now = new Date().toISOString();
     await env.DB.prepare(
-      "UPDATE vault_settings SET anniversary = ?, cover_photo_id = ?, lock_enabled = ?, personalised = ?, updated_at = ? WHERE id = 1"
-    ).bind(anniversary, coverPhoto, lockEnabled, personalised, now).run();
+      "UPDATE vault_settings SET cover_photo_id = ?, lock_enabled = ?, personalised = ?, updated_at = ? WHERE id = 1"
+    ).bind(coverPhoto, lockEnabled, personalised, now).run();
     return json({ ok: true, updatedAt: now });
   }
 

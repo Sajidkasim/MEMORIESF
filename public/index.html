@@ -18,11 +18,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261128i">
+  <link rel="stylesheet" href="styles.css?v=20261128j">
   <title>Ever Since</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128i" defer></script>
+  <script src="app.js?v=20261128j" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -65,7 +65,7 @@
       <div class="topbar-actions">
         <button id="search-trigger" class="icon-button" type="button" data-open="search" aria-label="Search memories" data-icon="search"></button>
         <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch theme" data-icon="moon"></button>
-        <button class="icon-button" type="button" data-open="settings" aria-label="Settings" data-icon="settings"></button>
+        <button id="settings-trigger" class="icon-button" type="button" data-open="settings" aria-label="Vault controls" data-icon="settings"></button>
       </div>
     </header>
 
@@ -384,23 +384,27 @@
     </form>
   </dialog>
 
-  <dialog id="settings-dialog" class="sheet" tabindex="-1" aria-labelledby="settings-heading">
-    <form id="settings-form" class="sheet-inner">
+  <dialog id="settings-dialog" class="sheet settings-sheet" tabindex="-1" aria-labelledby="settings-heading">
+    <div class="sheet-inner">
       <div class="sheet-grabber" aria-hidden="true"><span></span></div>
-      <header class="sheet-head"><h2 id="settings-heading">Vault settings</h2><button type="button" data-close class="icon-button" aria-label="Close settings" data-icon="close"></button></header>
-      <div class="form-body">
-        <p id="storage-mode-note" class="settings-note">Personalise Ever Since. Photos and stories are stored privately in this browser’s IndexedDB.</p>
-
+      <header class="sheet-head">
+        <div>
+          <h2 id="settings-heading">Vault</h2>
+          <p id="storage-mode-note" class="sheet-subtitle">Private cloud vault · Sajid</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close vault controls" data-icon="close"></button>
+      </header>
+      <div class="form-body settings-body">
         <section id="cloud-account-box" class="cloud-box" hidden>
           <div class="cloud-box-head">
             <div>
-              <strong id="cloud-user-label">Signed in</strong>
+              <strong id="cloud-user-label">Signed in as Sajid</strong>
               <small id="cloud-sync-status">Synced across both phones</small>
             </div>
-            <button type="button" id="sync-now-btn" class="subtle">Sync now</button>
+            <button type="button" id="sync-now-btn" class="subtle">Sync</button>
           </div>
           <div class="cloud-box-actions">
-            <button type="button" id="add-passkey-btn" class="subtle"><span data-icon="key"></span> Add Face ID / Passkey (optional)</button>
+            <button type="button" id="add-passkey-btn" class="subtle"><span data-icon="key"></span> Add Face ID / Passkey</button>
             <button type="button" id="upload-local-btn" class="subtle" hidden>Upload local memories to cloud</button>
           </div>
         </section>
@@ -408,38 +412,29 @@
         <div class="cover-setting">
           <div id="cover-preview" class="cover-preview"></div>
           <div class="cover-setting-controls">
-            <strong>Vault cover photo</strong>
-            <small>Shown softly on the unlock screen and first on Home.</small>
+            <strong>Home background</strong>
+            <small>Updates immediately across both phones.</small>
             <div class="cover-buttons">
-              <label class="subtle cover-upload">Choose photo<input id="cover-photo-input" type="file" accept="image/*"></label>
+              <label class="subtle cover-upload">Change photo<input id="cover-photo-input" type="file" accept="image/*"></label>
               <button type="button" id="remove-cover-photo" class="text-button" hidden>Reset</button>
             </div>
           </div>
         </div>
 
-        <label class="field-label">Anniversary date<span class="date-input-wrap"><input id="settings-date" type="date" required></span></label>
-        <label class="field-label">Default contributor<select id="settings-author"><option>Sajid</option><option>Flaka</option></select></label>
-
-        <label id="lock-veil-setting" class="toggle-row">
-          <input id="settings-lock-enabled" type="checkbox">
-          <span><strong>Date unlock veil</strong><small>Ask for your anniversary when opening the vault (15-min grace period)</small></span>
-        </label>
-
-        <div class="settings-utilities">
-          <button type="button" id="export-ics" class="subtle"><span data-icon="calendar"></span> Add yearly reminder to Apple Calendar</button>
-          <button type="button" id="export-backup" class="subtle"><span data-icon="download"></span> Download vault backup (.json)</button>
-          <label class="subtle cover-upload restore-upload"><span data-icon="upload"></span> Restore from backup (.json)<input id="import-backup-input" type="file" accept="application/json,.json"></label>
+        <div class="settings-group" aria-label="Vault tools">
+          <button type="button" id="export-ics" class="settings-row"><span data-icon="calendar"></span><span>Add anniversary to Apple Calendar</span></button>
+          <button type="button" id="export-backup" class="settings-row"><span data-icon="download"></span><span>Export vault backup (.json)</span></button>
+          <label class="settings-row cover-upload"><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
         </div>
 
         <div class="settings-links">
-          <button type="button" id="lock-vault-btn" class="text-button" data-action="lock">Lock vault now</button>
+          <button type="button" id="lock-vault-btn" class="text-button" data-action="lock">Lock vault</button>
           <button type="button" id="cloud-logout-btn" class="text-button" hidden>Lock &amp; sign out</button>
-          <button id="clear-samples" class="text-button danger" type="button">Remove fictional samples</button>
+          <button id="clear-samples" class="text-button danger" type="button">Remove samples</button>
         </div>
         <p class="inline-error" id="settings-error" role="alert"></p>
       </div>
-      <footer class="form-footer"><button type="submit" class="primary btn-shine">Save settings</button></footer>
-    </form>
+    </div>
   </dialog>
 
   <dialog id="schedule-dialog" class="sheet schedule-sheet" tabindex="-1" aria-labelledby="schedule-heading">
