@@ -144,6 +144,7 @@ let toastTimer;
 let filter = "all";
 let searchChip = "all";
 let activeYear = CURRENT_YEAR;
+let hasUserNavigatedYear = false;
 let yearList = [];
 const yearScrollOffsets = new Map();
 const photoUrlCache = new Map();
@@ -490,11 +491,31 @@ function dateLabel(date) {
   return String(yearNumber);
 }
 
+function defaultTimelineYear() {
+  const realYears = state.memories
+    .filter((m) => !m.sample)
+    .map((m) => dateParts(m.date)[0])
+    .filter(Boolean);
+  if (realYears.length) return Math.max(...realYears);
+  const anyYears = state.memories
+    .map((m) => dateParts(m.date)[0])
+    .filter(Boolean);
+  return anyYears.length ? Math.max(...anyYears) : CURRENT_YEAR;
+}
+
+function cardDateLabel(memory) {
+  const [, month, day] = dateParts(memory.date);
+  if (memory.date.mode === "day" && day && month) return `${day} ${MONTHS[month - 1]}`;
+  if (memory.date.mode === "month" && month) return MONTHS[month - 1];
+  if (memory.date.mode === "season") return memory.date.season;
+  return "Moment";
+}
+
 function groupLabel(date) {
   if (date.mode === "season") return date.season;
-  if (date.mode === "year") return "That year";
+  if (date.mode === "year") return "Moments";
   const [, month] = dateParts(date);
-  return MONTHS[month - 1] ?? "Memories";
+  return MONTHS[month - 1] ?? "Moments";
 }
 
 function sortValue(memory) {
@@ -1059,13 +1080,49 @@ function filteredMemories() {
     .filter((memory) => filter === "all" || memoryKind(memory) === filter);
 }
 
-function updateDockControls() {
+function syncYearStripActive(animate = false) {
+  const strip = $("#year-strip");
+  if (!strip) return;
+  let activePill = null;
+  strip.querySelectorAll("[data-strip-year]").forEach((pill) => {
+    const isCurrent = Number(pill.dataset.stripYear) === activeYear;
+    pill.setAttribute("aria-selected", String(isCurrent));
+    if (isCurrent) activePill = pill;
+  });
+  if (activePill && !$("#memories").hidden && strip.clientWidth) {
+    const targetLeft = activePill.offsetLeft - (strip.clientWidth - activePill.offsetWidth) / 2;
+    strip.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior: animate && !motion.matches ? "smooth" : "instant"
+    });
+  }
+}
+
+function renderYearStrip(byYear) {
+  const strip = $("#year-strip");
+  if (!strip) return;
+  strip.replaceChildren();
+  for (const year of yearList) {
+    const count = (byYear.get(year) ?? []).length;
+    const pill = element("button", count ? "year-strip-pill" : "year-strip-pill is-empty");
+    pill.type = "button";
+    pill.setAttribute("role", "tab");
+    pill.dataset.stripYear = String(year);
+    pill.setAttribute("aria-selected", String(year === activeYear));
+    pill.append(element("span", "", String(year)));
+    if (count) pill.append(element("span", "year-strip-count", String(count)));
+    strip.append(pill);
+  }
+}
+
+function updateDockControls(animateStrip = false) {
   const index = yearList.indexOf(activeYear);
   $("#active-year-label").textContent = String(activeYear);
   const prevBtn = document.querySelector('[data-year-step="-1"]');
   const nextBtn = document.querySelector('[data-year-step="1"]');
   if (prevBtn) prevBtn.disabled = index <= 0;
   if (nextBtn) nextBtn.disabled = index < 0 || index >= yearList.length - 1;
+  syncYearStripActive(animateStrip);
 }
 
 function addLetterCover(media, title) {
@@ -1077,12 +1134,13 @@ function addLetterCover(media, title) {
 
 function renderMemoryCard(memory) {
   const photos = memoryPhotos(memory);
-  const button = element("button", photos.length ? "memory-item has-photo" : "memory-item");
+  const isPhoto = photos.length > 0;
+  const button = element("button", isPhoto ? "memory-item has-photo" : "memory-item is-letter");
   button.type = "button";
   button.dataset.readMemory = memory.id;
 
-  const media = element("span", "memory-item-media");
-  if (photos.length) {
+  if (isPhoto) {
+    const media = element("span", "memory-item-media");
     const img = displayImage(photos[0], "", "lazy", true);
     img.alt = memory.title;
     media.append(img);
@@ -1091,23 +1149,32 @@ function renderMemoryCard(memory) {
       badge.append(withIcon(element("span"), "image"), document.createTextNode(String(photos.length)));
       media.append(badge);
     }
-  } else {
-    addLetterCover(media, memory.title);
-    const badge = element("span", "memory-badge");
-    badge.append(withIcon(element("span"), "letter"), document.createTextNode("Letter"));
-    media.append(badge);
-  }
-  if (memory.milestone) {
-    const pill = withIcon(element("span", "milestone-pill"), "spark");
-    pill.title = "Milestone";
-    media.append(pill);
+    if (memory.milestone) {
+      const pill = withIcon(element("span", "milestone-pill"), "spark");
+      pill.title = "Milestone";
+      media.append(pill);
+    }
+    button.append(media);
   }
 
   const body = element("span", "memory-item-body");
   const metaRow = element("span", "memory-item-meta");
-  const dateText = element("time", "", dateLabel(memory.date) + (memory.sample ? " · Sample" : ""));
+  const metaLeft = element("span", "memory-meta-left");
+  if (!isPhoto) {
+    metaLeft.append(withIcon(element("span"), memory.date.mode === "year" ? "spark" : "letter"));
+  }
+  const dateText = element("time", "", cardDateLabel(memory) + (memory.sample ? " · Sample" : ""));
   if (memory.date.mode === "day") dateText.dateTime = memory.date.value;
-  metaRow.append(dateText, element("span", "author-monogram", authorMonogram(memory.author)));
+  metaLeft.append(dateText);
+
+  const metaRight = element("span", "memory-meta-right");
+  if (!isPhoto && memory.milestone) {
+    const chip = withIcon(element("span", "letter-milestone-chip"), "spark");
+    chip.title = "Milestone";
+    metaRight.append(chip);
+  }
+  metaRight.append(element("span", "author-monogram", authorMonogram(memory.author)));
+  metaRow.append(metaLeft, metaRight);
 
   const title = element("strong", "memory-item-title", memory.title);
   body.append(metaRow, title);
@@ -1115,12 +1182,17 @@ function renderMemoryCard(memory) {
   if (memory.story) {
     body.append(element("span", "memory-item-excerpt", memory.story));
   }
+
   const place = placeFor(memory);
-  if (place) {
-    body.append(element("span", "memory-item-place", place.name));
+  const hasNote = Boolean(memory.partnerNote?.text);
+  if (place || hasNote) {
+    const footer = element("span", "memory-item-footer");
+    if (place) footer.append(element("span", "memory-item-place", place.name));
+    if (hasNote) footer.append(element("span", "memory-note-tag", `Note from ${memory.partnerNote.author}`));
+    body.append(footer);
   }
 
-  button.append(media, body);
+  button.append(body);
   return button;
 }
 
@@ -1155,7 +1227,7 @@ function renderYearChapter(year, entries) {
     wrap.append(renderMemoryCard(entries[0]));
     inner.append(wrap);
   } else {
-    // Group memories inside the year by Month / Season label while preserving chronological order
+    // Group memories inside the year by Month / Season / Moments while preserving chronological order
     const groups = [];
     for (const memory of entries) {
       const label = groupLabel(memory.date);
@@ -1163,11 +1235,21 @@ function renderYearChapter(year, entries) {
       if (last && last.label === label) last.items.push(memory);
       else groups.push({ label, items: [memory] });
     }
-    const useDense = entries.length >= 4;
+    const hideSoleMomentsHeader = groups.length === 1 && groups[0].label === "Moments";
     for (const group of groups) {
       const box = element("div", "chapter-group");
-      box.append(element("h3", "chapter-group-label", group.label));
-      const cards = element("div", useDense && group.items.length >= 3 ? "chapter-cards dense-grid" : "chapter-cards");
+      if (!hideSoleMomentsHeader) {
+        box.append(element("h3", "chapter-group-label", group.label));
+      }
+      const photoCount = group.items.filter((m) => memoryPhotos(m).length > 0).length;
+      const isPhotoHeavyDense = group.items.length >= 3 && photoCount >= Math.ceil(group.items.length * 0.6);
+      const isLetterGroup = photoCount === 0;
+      const gridClass = isPhotoHeavyDense
+        ? "chapter-cards dense-grid"
+        : isLetterGroup
+          ? "chapter-cards journal-grid"
+          : "chapter-cards";
+      const cards = element("div", gridClass);
       for (const memory of group.items) cards.append(renderMemoryCard(memory));
       box.append(cards);
       inner.append(box);
@@ -1186,7 +1268,7 @@ function scrollToYear(year, animate = true) {
   const index = yearList.indexOf(Number(year));
   if (index < 0) return;
   activeYear = yearList[index];
-  updateDockControls();
+  updateDockControls(animate);
   const width = chaptersRail.clientWidth;
   if (!width) return;
   chaptersRail.scrollTo({
@@ -1208,7 +1290,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
 
   yearList = allVaultYears();
   if (!yearList.includes(Number(targetYear))) {
-    targetYear = yearList[0];
+    targetYear = defaultTimelineYear();
   }
   activeYear = Number(targetYear);
 
@@ -1219,6 +1301,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     if (byYear.has(y)) byYear.get(y).push(memory);
   }
 
+  renderYearStrip(byYear);
   chaptersRail.replaceChildren(...yearList.map((year) => renderYearChapter(year, byYear.get(year))));
   slideChoice($("#memory-filters"), [...document.querySelectorAll("[data-filter]")], filter, "filter");
 
@@ -1229,7 +1312,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     if (savedOffset) chapter.scrollTop = savedOffset;
   }
 
-  updateDockControls();
+  updateDockControls(false);
   requestAnimationFrame(() => {
     scrollToYear(activeYear, false);
     if (targetMemoryId) {
@@ -1248,7 +1331,8 @@ chaptersRail.addEventListener("scroll", () => {
     const index = Math.max(0, Math.min(yearList.length - 1, Math.round(chaptersRail.scrollLeft / width)));
     if (yearList[index] !== activeYear) {
       activeYear = yearList[index];
-      updateDockControls();
+      hasUserNavigatedYear = true;
+      updateDockControls(true);
     }
   });
 }, { passive: true });
@@ -1258,7 +1342,10 @@ chaptersRail.addEventListener("keydown", (event) => {
   if (!step || event.metaKey || event.altKey || event.ctrlKey) return;
   event.preventDefault();
   const next = yearList[yearList.indexOf(activeYear) + step];
-  if (next) scrollToYear(next, true);
+  if (next) {
+    hasUserNavigatedYear = true;
+    scrollToYear(next, true);
+  }
 });
 
 new ResizeObserver(() => {
@@ -1289,6 +1376,10 @@ function openYearIndex() {
     if (coverEntry) {
       tile.classList.add("has-photo");
       tile.append(displayImage(memoryPhotos(coverEntry)[0], "year-tile-bg", "lazy", true));
+    } else if (entries.length) {
+      tile.classList.add("has-memories");
+    } else {
+      tile.classList.add("is-empty");
     }
     if (entries.some((m) => m.milestone || isAnniversaryMemory(m))) {
       tile.append(element("span", "year-tile-dot"));
@@ -2433,6 +2524,7 @@ async function importVaultBackup(file) {
     }
     closeDialog(settings);
     refreshHome();
+    if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
     renderTimeline(activeYear);
     renderWeek();
     renderHeartScore();
@@ -2634,6 +2726,7 @@ async function syncWithCloud(full = false) {
     });
 
     refreshHome();
+    if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
     renderTimeline(activeYear);
     renderWeek();
     renderHeartScore();
@@ -3704,8 +3797,15 @@ document.addEventListener("click", (event) => {
     homeCarousel.step(Number(button.dataset.homeStep));
   } else if (button.dataset.yearStep) {
     const next = yearList[yearList.indexOf(activeYear) + Number(button.dataset.yearStep)];
-    if (next) scrollToYear(next, true);
+    if (next) {
+      hasUserNavigatedYear = true;
+      scrollToYear(next, true);
+    }
+  } else if (button.dataset.stripYear) {
+    hasUserNavigatedYear = true;
+    scrollToYear(Number(button.dataset.stripYear), true);
   } else if (button.dataset.jumpYear) {
+    hasUserNavigatedYear = true;
     closeDialog(yearsDialog);
     scrollToYear(Number(button.dataset.jumpYear), false);
   } else if (button.dataset.who) {
@@ -4327,7 +4427,7 @@ async function start() {
   }
 
   refreshHome();
-  renderTimeline(CURRENT_YEAR);
+  renderTimeline(defaultTimelineYear());
   renderWeek();
   $("#unlock-app").disabled = false;
 
