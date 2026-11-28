@@ -8,8 +8,8 @@
   "background_color": "#1c1419",
   "theme_color": "#1c1419",
   "icons": [
-    { "src": "assets/icon-dark-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
-    { "src": "assets/icon-dark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
-    { "src": "assets/icon-light-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "assets/icon-dark-180.png?v=2", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-dark-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon-light-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }

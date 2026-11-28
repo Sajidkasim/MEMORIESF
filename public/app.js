@@ -3297,7 +3297,7 @@ function applyTheme() {
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
   $('meta[name="theme-color"]').content = theme === "dark" ? "#181116" : "#f6f0eb";
-  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png" : "assets/icon-light-180.png";
+  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png?v=2" : "assets/icon-light-180.png?v=2";
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
   if (touchIcon) touchIcon.href = iconSrc;
