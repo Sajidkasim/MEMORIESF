@@ -18,11 +18,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261128h">
+  <link rel="stylesheet" href="styles.css?v=20261128i">
   <title>Ever Since</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128h" defer></script>
+  <script src="app.js?v=20261128i" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -81,15 +81,35 @@
             <span id="next-anniversary-pill" class="milestone-label"></span>
             <h1 id="home-title" tabindex="-1">Together <em>for</em></h1>
             <p id="timer-summary" class="sr-only"></p>
-            <div class="relationship-clock" id="relationship-clock" aria-hidden="true">
-              <span><strong data-clock="0">00</strong><small>Years</small></span>
-              <span><strong data-clock="1">00</strong><small>Months</small></span>
-              <span><strong data-clock="2">00</strong><small>Days</small></span>
-              <span><strong data-clock="3">00</strong><small>Hours</small></span>
-              <span><strong data-clock="4">00</strong><small>Minutes</small></span>
-              <span class="clock-accent"><strong data-clock="5">00</strong><small>Seconds</small></span>
+            <div class="relationship-clock" id="relationship-clock" style="--sec-progress: 0%;" aria-hidden="true">
+              <span class="clock-unit"><span class="clock-drum" data-clock="0"><strong>00</strong></span><small>Years</small></span>
+              <span class="clock-unit"><span class="clock-drum" data-clock="1"><strong>00</strong></span><small>Months</small></span>
+              <span class="clock-unit"><span class="clock-drum" data-clock="2"><strong>00</strong></span><small>Days</small></span>
+              <span class="clock-unit"><span class="clock-drum" data-clock="3"><strong>00</strong></span><small>Hours</small></span>
+              <span class="clock-unit"><span class="clock-drum" data-clock="4"><strong>00</strong></span><small>Minutes</small></span>
+              <span class="clock-unit clock-accent"><span class="clock-drum" data-clock="5"><strong>00</strong></span><small>Seconds</small></span>
+              <span class="clock-progress" aria-hidden="true"><span class="clock-progress-bar"></span></span>
             </div>
-            <p class="since">Since <time class="anniversary-date"></time></p>
+            <p class="since-signature">
+              <span class="since-line" aria-hidden="true"></span>
+              <span class="since-spark" aria-hidden="true">✦</span>
+              <span>Since <time class="anniversary-date"></time></span>
+              <span class="since-spark" aria-hidden="true">✦</span>
+              <span class="since-line" aria-hidden="true"></span>
+            </p>
+            <div class="heart-score" id="heart-score" aria-label="Love hearts sent">
+              <span class="heart-score-side is-sajid" id="heart-side-sajid">
+                <span class="initial-ring is-sajid" aria-label="Sajid">S</span>
+                <strong id="heart-count-sajid">0</strong>
+              </span>
+              <span class="heart-score-mid" id="heart-score-mid" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></svg>
+              </span>
+              <span class="heart-score-side is-flaka" id="heart-side-flaka">
+                <strong id="heart-count-flaka">0</strong>
+                <span class="initial-ring is-flaka" aria-label="Flaka">F</span>
+              </span>
+            </div>
           </div>
 
           <div class="hero-footer">

@@ -908,6 +908,16 @@ async function handleApi(request, env, url) {
       else scheduleTemplates.push(serializeScheduleTemplate(row, user.id));
     }
 
+    const hearts = { sajid: 0, flaka: 0 };
+    try {
+      const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
+      for (const row of hRes.results ?? []) {
+        if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
+      }
+    } catch {
+      // heart_taps table not migrated yet on a fresh preview DB
+    }
+
     return json({
       serverTime,
       incremental: Boolean(since),
@@ -926,8 +936,26 @@ async function handleApi(request, env, url) {
       scheduleBlocks,
       deletedScheduleBlockIds,
       scheduleTemplates,
-      deletedScheduleTemplateIds
+      deletedScheduleTemplateIds,
+      hearts
     });
+  }
+
+  // POST /api/hearts (increment authenticated user's tap-heart count)
+  if (method === "POST" && path === "/api/hearts") {
+    const body = await readJsonBody(request);
+    const delta = Math.max(1, Math.min(100, Math.floor(Number(body.delta) || 1)));
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO heart_taps (user_id, count, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET count = heart_taps.count + excluded.count, updated_at = excluded.updated_at`
+    ).bind(user.id, delta, now).run();
+    const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
+    const hearts = { sajid: 0, flaka: 0 };
+    for (const row of hRes.results ?? []) {
+      if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
+    }
+    return json({ ok: true, hearts });
   }
 
   // PUT /api/schedule/blocks/:id

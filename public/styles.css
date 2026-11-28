@@ -573,81 +573,248 @@ body.on-home .topbar-actions .icon-button {
 .hero-center-block h1:focus { outline: none; }
 
 .relationship-clock {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px 8px;
   width: min(100%, 580px);
-  padding-block: 18px 17px;
-  border-block: 1px solid rgba(255, 240, 246, 0.24);
+  padding-block: 18px 20px;
+  border-top: 1px solid rgba(255, 240, 246, 0.22);
+  border-bottom: 1px solid rgba(255, 240, 246, 0.16);
   animation: hero-float-in 560ms var(--ease) 110ms both;
 }
-.relationship-clock > span {
+.clock-unit {
   display: grid;
   justify-items: center;
   align-content: start;
   gap: 5px;
   min-width: 0;
 }
-.relationship-clock strong {
-  display: inline-block;
-  font: 800 clamp(2.05rem, 6vw, 3.1rem)/1 var(--serif);
+.clock-drum {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 1.18em;
+  width: 100%;
+  overflow: hidden;
+  font: 800 clamp(2.15rem, 6.4vw, 3.15rem)/1.12 var(--serif);
   font-variant-numeric: lining-nums tabular-nums;
   letter-spacing: -.04em;
+}
+.clock-drum strong {
+  grid-area: 1 / 1;
+  display: block;
   color: #fff8f5;
-  text-shadow: 0 3px 22px rgba(16, 7, 13, 0.68);
+  text-shadow: 0 3px 22px rgba(16, 7, 13, 0.7);
   will-change: transform, opacity;
 }
-.relationship-clock .clock-accent strong { color: #f8b8cc; }
-.relationship-clock strong.tick { animation: digit-roll 340ms var(--ease); }
-.relationship-clock small {
-  color: rgba(255, 238, 244, 0.86);
-  font-size: .68rem;
+.clock-accent .clock-drum strong {
+  color: #f8b8cc;
+  text-shadow: 0 0 24px rgba(246, 179, 198, 0.5), 0 3px 18px rgba(16, 7, 13, 0.72);
+}
+.clock-drum strong.is-entering { animation: drum-in 420ms var(--ease) both; }
+.clock-drum strong.is-leaving { animation: drum-out 360ms var(--ease) both; }
+@keyframes drum-in {
+  0% { opacity: 0; transform: translate3d(0, 88%, 0) scale(.92); filter: blur(1.5px); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+}
+@keyframes drum-out {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: translate3d(0, -88%, 0) scale(.92); filter: blur(1.5px); }
+}
+.clock-unit small {
+  color: rgba(255, 238, 244, 0.84);
+  font-size: .66rem;
   font-weight: 750;
-  letter-spacing: .1em;
+  letter-spacing: .12em;
   text-transform: uppercase;
   text-shadow: 0 1px 12px rgba(16, 7, 13, 0.72);
 }
-@keyframes digit-roll {
-  0% { opacity: .35; transform: translate3d(0, 7px, 0) scale(.95); }
-  100% { opacity: 1; transform: none; }
+
+/* Living 60-Second Luminous Progress Ribbon on Bottom Hairline */
+.clock-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: visible;
+  pointer-events: none;
 }
-.since {
-  margin: 15px 0 0;
-  color: rgba(255, 244, 240, 0.9);
-  font-size: .88rem;
-  font-weight: 650;
-  letter-spacing: .02em;
-  text-shadow: 0 2px 14px rgba(16, 7, 13, 0.72);
+.clock-progress-bar {
+  position: relative;
+  display: block;
+  height: 100%;
+  width: var(--sec-progress, 0%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, rgba(246, 179, 198, 0.5) 60%, #ffcadb 100%);
+  transition: width 940ms linear;
+}
+.clock-progress-bar::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: #ffd9e6;
+  box-shadow: 0 0 12px 2px rgba(246, 179, 198, 0.85);
+}
+.relationship-clock.is-resetting .clock-progress-bar { transition: none; }
+
+/* Elevated Editorial "Since 6 December 2013" Signature */
+.since-signature {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(100%, 340px);
+  margin: 16px 0 0;
+  color: rgba(255, 244, 240, 0.92);
+  font-size: .73rem;
+  font-weight: 700;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: 0 2px 14px rgba(16, 7, 13, 0.74);
   animation: hero-float-in 580ms var(--ease) 160ms both;
 }
+.since-line {
+  flex: 1 1 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 232, 240, 0.36));
+}
+.since-line:last-child {
+  background: linear-gradient(90deg, rgba(255, 232, 240, 0.36), transparent);
+}
+.since-spark {
+  color: #f8b8cc;
+  font-size: .68rem;
+  line-height: 1;
+}
 
-/* Subtle Falling / Fading Tap Love Heart on Home */
+/* Sleek S & F Tap Heart Counter Pill */
+.heart-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 240, 246, 0.18);
+  background: rgba(24, 14, 21, 0.38);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(10, 4, 9, 0.24);
+  animation: hero-float-in 620ms var(--ease) 200ms both;
+}
+.heart-score-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.initial-ring {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  transition: box-shadow 300ms var(--ease), transform 320ms var(--spring);
+}
+.initial-ring.is-sajid {
+  border: 1.6px solid #8cb8fa;
+  color: #cde2ff;
+  background: rgba(124, 174, 248, 0.14);
+}
+.initial-ring.is-flaka {
+  border: 1.6px solid #f7b3c9;
+  color: #ffdbe7;
+  background: rgba(247, 179, 201, 0.14);
+}
+.heart-score-side.is-leading .initial-ring.is-sajid {
+  box-shadow: 0 0 12px rgba(140, 184, 250, 0.52);
+}
+.heart-score-side.is-leading .initial-ring.is-flaka {
+  box-shadow: 0 0 12px rgba(247, 179, 201, 0.54);
+}
+.heart-score-side strong {
+  min-width: 16px;
+  font-size: .86rem;
+  font-weight: 750;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: #fff6f2;
+  text-align: center;
+}
+.heart-score-side.is-bumping .initial-ring { transform: scale(1.18); }
+.heart-score-side.is-bumping strong { animation: count-bump 320ms var(--spring); }
+@keyframes count-bump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.26); color: #ffd4e3; }
+  100% { transform: scale(1); }
+}
+.heart-score-mid {
+  display: inline-flex;
+  color: #f6b3c6;
+  opacity: .88;
+}
+.heart-score-mid svg { width: 12px; height: 12px; }
+.heart-score-mid.is-beating { animation: heart-beat 400ms var(--spring); }
+@keyframes heart-beat {
+  0% { transform: scale(1); }
+  38% { transform: scale(1.42); }
+  100% { transform: scale(1); }
+}
+
+/* Bigger, Vivid Blooming & Falling Tap Love Hearts + Ripple Ring */
+.tap-heart-ring {
+  position: fixed;
+  z-index: 5;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(248, 184, 204, 0.65);
+  pointer-events: none;
+  animation: heart-ripple 580ms var(--ease) forwards;
+}
+@keyframes heart-ripple {
+  0% { opacity: .68; transform: translate(-50%, -50%) scale(.3); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.75); }
+}
 .tap-heart {
   position: fixed;
   z-index: 6;
   pointer-events: none;
-  color: #f6b3c6;
-  filter: drop-shadow(0 4px 12px rgba(96, 26, 54, 0.42));
-  animation: tap-heart-fall var(--dur, 1250ms) cubic-bezier(.22, .85, .36, 1) forwards;
+  color: #f8b8cc;
+  filter: drop-shadow(0 8px 22px rgba(246, 179, 198, 0.56)) drop-shadow(0 3px 10px rgba(72, 18, 42, 0.45));
+  animation: tap-heart-bloom var(--dur, 1650ms) cubic-bezier(.22, .85, .36, 1) forwards;
   will-change: transform, opacity;
 }
 .tap-heart svg { display: block; width: 100%; height: 100%; }
-@keyframes tap-heart-fall {
+@keyframes tap-heart-bloom {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.32) rotate(var(--r0, -8deg));
+    transform: translate(-50%, -50%) scale(0.22) rotate(var(--r0, -10deg));
   }
-  16% {
-    opacity: 0.92;
-    transform: translate(-50%, calc(-50% - 8px)) scale(1.06) rotate(var(--r1, 4deg));
+  15% {
+    opacity: 0.98;
+    transform: translate(-50%, calc(-50% - 22px)) scale(1.14) rotate(var(--r1, 5deg));
   }
-  34% {
-    opacity: 0.86;
-    transform: translate(calc(-50% + var(--dx, 8px) * 0.35), calc(-50% + 4px)) scale(0.98) rotate(var(--r1, 4deg));
+  36% {
+    opacity: 0.95;
+    transform: translate(calc(-50% + var(--dx, 14px) * 0.4), calc(-50% - 34px)) scale(1.0) rotate(var(--r1, 5deg));
+  }
+  72% {
+    opacity: 0.72;
+    transform: translate(calc(-50% + var(--dx, 14px) * 0.85), calc(-50% + var(--dy, 48px) * 0.42)) scale(0.92) rotate(var(--r2, 16deg));
   }
   100% {
     opacity: 0;
-    transform: translate(calc(-50% + var(--dx, 8px)), calc(-50% + var(--dy, 54px))) scale(0.72) rotate(var(--r2, 14deg));
+    transform: translate(calc(-50% + var(--dx, 14px)), calc(-50% + var(--dy, 48px))) scale(0.72) rotate(var(--r2, 16deg));
   }
 }
 
@@ -2262,9 +2429,9 @@ fieldset legend { margin-bottom: 7px; padding: 0; }
     --gutter: 16px;
   }
   .topbar-actions .icon-button { width: 38px; min-height: 38px; flex-basis: 38px; }
-  .hero-center-block h1 { font-size: clamp(2.85rem, 12vw, 3.6rem); margin-bottom: 16px; }
-  .relationship-clock { padding-block: 16px; gap: 18px 8px; }
-  .relationship-clock strong { font-size: clamp(2.2rem, 9.2vw, 2.75rem); }
+  .hero-center-block h1 { font-size: clamp(2.7rem, 11.5vw, 3.5rem); margin-bottom: 16px; }
+  .relationship-clock { padding-block: 16px 18px; gap: 18px 8px; }
+  .clock-drum { font-size: clamp(2.15rem, 9vw, 2.7rem); }
 
   .timeline-head { gap: 8px; padding: 8px 0; }
   .timeline-head .memory-filters button { padding-inline: 10px; font-size: .8rem; min-height: 34px; }

@@ -122,7 +122,8 @@ function initialState() {
     lockEnabled: true,
     personalised: false,
     scheduleBlocks: [],
-    scheduleTemplates: []
+    scheduleTemplates: [],
+    hearts: { sajid: 0, flaka: 0 }
   };
 }
 
@@ -298,6 +299,7 @@ async function migrateLegacyPhotos(saved) {
     personalised: false,
     scheduleBlocks: [],
     scheduleTemplates: [],
+    hearts: { sajid: 0, flaka: 0 },
     ...saved,
     coverPhoto,
     memories
@@ -831,17 +833,117 @@ function updateClock() {
       Math.floor(remaining / 1000) % 60
     ];
   }
-  clockDigits.forEach((digit, index) => {
-    if (previousParts[index] !== values[index]) {
-      digit.textContent = String(values[index]).padStart(2, "0");
-      if (previousParts.length && !motion.matches) {
-        digit.classList.remove("tick");
-        void digit.offsetWidth;
-        digit.classList.add("tick");
-      }
+  clockDigits.forEach((drum, index) => {
+    const nextStr = String(values[index]).padStart(2, "0");
+    if (previousParts[index] === values[index]) return;
+    const current = drum.querySelector("strong:not(.is-leaving)");
+    if (!previousParts.length || motion.matches || !current) {
+      drum.replaceChildren(element("strong", "", nextStr));
+      return;
     }
+    current.classList.remove("is-entering");
+    current.classList.add("is-leaving");
+    const leaving = current;
+    const removeLeaving = () => leaving.remove();
+    leaving.addEventListener("animationend", removeLeaving, { once: true });
+    setTimeout(removeLeaving, 420);
+
+    const incoming = element("strong", "is-entering", nextStr);
+    drum.append(incoming);
   });
+
+  const clockEl = $("#relationship-clock");
+  if (clockEl) {
+    const sec = values[5];
+    const pct = `${((sec / 59) * 100).toFixed(2)}%`;
+    if (previousParts.length && previousParts[5] > sec) {
+      clockEl.classList.add("is-resetting");
+      clockEl.style.setProperty("--sec-progress", pct);
+      void clockEl.offsetWidth;
+      clockEl.classList.remove("is-resetting");
+    } else {
+      clockEl.style.setProperty("--sec-progress", pct);
+    }
+  }
   previousParts = values;
+}
+
+function renderHeartScore(bumpingOwner = null) {
+  const hearts = state.hearts ?? { sajid: 0, flaka: 0 };
+  const sCount = Number(hearts.sajid) || 0;
+  const fCount = Number(hearts.flaka) || 0;
+  const sEl = $("#heart-count-sajid");
+  const fEl = $("#heart-count-flaka");
+  if (!sEl || !fEl) return;
+  sEl.textContent = sCount.toLocaleString("en-GB");
+  fEl.textContent = fCount.toLocaleString("en-GB");
+  const sSide = $("#heart-side-sajid");
+  const fSide = $("#heart-side-flaka");
+  sSide?.classList.toggle("is-leading", sCount > fCount);
+  fSide?.classList.toggle("is-leading", fCount > sCount);
+
+  if (bumpingOwner && !motion.matches) {
+    const targetSide = bumpingOwner === "flaka" ? fSide : sSide;
+    if (targetSide) {
+      targetSide.classList.remove("is-bumping");
+      void targetSide.offsetWidth;
+      targetSide.classList.add("is-bumping");
+      setTimeout(() => targetSide.classList.remove("is-bumping"), 360);
+    }
+    const mid = $("#heart-score-mid");
+    if (mid) {
+      mid.classList.remove("is-beating");
+      void mid.offsetWidth;
+      mid.classList.add("is-beating");
+      setTimeout(() => mid.classList.remove("is-beating"), 420);
+    }
+  }
+}
+
+let pendingHeartDelta = 0;
+let heartFlushTimer = 0;
+async function flushHeartTaps() {
+  if (!pendingHeartDelta || !cloudMode || !cloudUser) return;
+  const delta = pendingHeartDelta;
+  pendingHeartDelta = 0;
+  try {
+    const res = await apiFetch("/api/hearts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delta })
+    });
+    if (res?.hearts) {
+      await persist((latest) => ({
+        ...latest,
+        hearts: {
+          sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
+          flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
+        }
+      }));
+      renderHeartScore();
+    }
+  } catch {
+    pendingHeartDelta += delta;
+  }
+}
+
+function recordHeartTap() {
+  const who = currentUserKey();
+  const prev = state.hearts ?? { sajid: 0, flaka: 0 };
+  const next = {
+    sajid: (Number(prev.sajid) || 0) + (who === "sajid" ? 1 : 0),
+    flaka: (Number(prev.flaka) || 0) + (who === "flaka" ? 1 : 0)
+  };
+  state.hearts = next;
+  renderHeartScore(who);
+  if (database) {
+    persist((latest) => ({ ...latest, hearts: next })).catch(() => {});
+  }
+  if (cloudMode && cloudUser) {
+    pendingHeartDelta += 1;
+    clearTimeout(heartFlushTimer);
+    heartFlushTimer = setTimeout(flushHeartTaps, 600);
+  }
 }
 
 function syncClock() {
@@ -878,6 +980,7 @@ function refreshHome() {
   refreshEntranceBackdrop();
   refreshTogetherPhotos();
   updateClock();
+  renderHeartScore();
   refreshAnniversaryBanner();
 }
 
@@ -2329,13 +2432,20 @@ async function syncWithCloud(full = false) {
         author: cloudUser.displayName,
         memories: mergedMemories,
         scheduleBlocks: [...blockMap.values()],
-        scheduleTemplates: [...tplMap.values()]
+        scheduleTemplates: [...tplMap.values()],
+        hearts: data.hearts
+          ? {
+              sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
+              flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
+            }
+          : (latest.hearts ?? { sajid: 0, flaka: 0 })
       };
     });
 
     refreshHome();
     renderTimeline(activeYear);
     renderWeek();
+    renderHeartScore();
     if (selectedMemory && reader.open) {
       const updated = state.memories.find((m) => m.id === selectedMemory.id);
       if (updated) {
@@ -3895,41 +4005,54 @@ async function start() {
   }, { passive: false });
 
   function spawnTapHeart(x, y) {
-    const makeHeart = (size, dx, dy, delayMs) => {
+    if (!motion.matches) {
+      const ring = element("span", "tap-heart-ring");
+      ring.setAttribute("aria-hidden", "true");
+      ring.style.left = `${x}px`;
+      ring.style.top = `${y}px`;
+      homeSection.append(ring);
+      const rmRing = () => ring.remove();
+      ring.addEventListener("animationend", rmRing, { once: true });
+      setTimeout(rmRing, 700);
+    }
+
+    const makeHeart = (size, ox, oy, dx, dy, delayMs) => {
       const node = element("span", "tap-heart");
       node.setAttribute("aria-hidden", "true");
-      node.style.left = `${x}px`;
-      node.style.top = `${y}px`;
+      node.style.left = `${x + ox}px`;
+      node.style.top = `${y + oy}px`;
       node.style.width = `${size}px`;
       node.style.height = `${size}px`;
-      const r0 = Math.round((Math.random() - 0.5) * 20);
-      const r1 = Math.round((Math.random() - 0.5) * 14);
-      const r2 = r1 + (dx >= 0 ? 10 : -10);
+      const r0 = Math.round((Math.random() - 0.5) * 24);
+      const r1 = Math.round((Math.random() - 0.5) * 16);
+      const r2 = r1 + (dx >= 0 ? 12 : -12);
       node.style.setProperty("--dx", `${dx}px`);
       node.style.setProperty("--dy", `${dy}px`);
       node.style.setProperty("--r0", `${r0}deg`);
       node.style.setProperty("--r1", `${r1}deg`);
       node.style.setProperty("--r2", `${r2}deg`);
-      node.style.setProperty("--dur", `${1180 + Math.round(Math.random() * 240)}ms`);
+      node.style.setProperty("--dur", `${1520 + Math.round(Math.random() * 280)}ms`);
       if (delayMs) node.style.animationDelay = `${delayMs}ms`;
-      node.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></svg>';
+      const gradId = `hg-${Math.random().toString(36).slice(2, 8)}`;
+      node.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="${gradId}" x1="18%" y1="10%" x2="82%" y2="95%"><stop offset="0%" stop-color="#ffd9e6"/><stop offset="52%" stop-color="#f6b3c6"/><stop offset="100%" stop-color="#d87b9c"/></linearGradient></defs><path fill="url(#${gradId})" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></svg>`;
       homeSection.append(node);
       const cleanup = () => node.remove();
       node.addEventListener("animationend", cleanup, { once: true });
-      setTimeout(cleanup, 1800);
+      setTimeout(cleanup, 2100);
     };
 
-    const mainSize = 20 + Math.round(Math.random() * 6);
-    const drift = Math.round((Math.random() - 0.5) * 26);
-    const fall = 46 + Math.round(Math.random() * 22);
-    makeHeart(mainSize, drift, fall, 0);
-    if (!motion.matches && Math.random() > 0.35) {
+    const mainSize = 38 + Math.round(Math.random() * 10);
+    const drift = Math.round((Math.random() - 0.5) * 42);
+    const fall = 42 + Math.round(Math.random() * 26);
+    makeHeart(mainSize, 0, 0, drift, fall, 0);
+    if (!motion.matches) {
       const side = drift >= 0 ? -1 : 1;
-      makeHeart(13 + Math.round(Math.random() * 3), side * (12 + Math.round(Math.random() * 10)), fall + 14, 70);
+      makeHeart(21 + Math.round(Math.random() * 5), side * 14, -8, side * (22 + Math.round(Math.random() * 14)), fall + 16, 65);
+      makeHeart(15 + Math.round(Math.random() * 4), -side * 12, 6, -side * (16 + Math.round(Math.random() * 12)), fall + 28, 125);
     }
   }
 
-  // Subtle responsive parallax, tap love-heart & pulse on the full-bleed Home background
+  // Subtle responsive parallax, tap love-heart & counter on the full-bleed Home background
   const homeSection = $("#home");
   if (homeSection) {
     if (!motion.matches) {
@@ -3957,6 +4080,7 @@ async function start() {
       const dist = Math.hypot(event.clientX - tapStart.x, event.clientY - tapStart.y);
       if (dist < 10 && Date.now() - tapStart.t < 350) {
         spawnTapHeart(event.clientX, event.clientY);
+        recordHeartTap();
         pulseHeroCenter();
       }
       tapStart = null;
