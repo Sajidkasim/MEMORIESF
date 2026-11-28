@@ -22,7 +22,7 @@
   <title>Ever Since</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128m" defer></script>
+  <script src="app.js?v=20261128n" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -419,7 +419,7 @@
           </div>
         </section>
 
-        <div class="cover-setting">
+        <div id="cover-setting-box" class="cover-setting" data-admin-only>
           <div id="cover-preview" class="cover-preview"></div>
           <div class="cover-setting-controls">
             <strong>Home background</strong>
@@ -434,13 +434,13 @@
         <div class="settings-group" aria-label="Vault tools">
           <button type="button" id="export-ics" class="settings-row"><span data-icon="calendar"></span><span>Add anniversary to Apple Calendar</span></button>
           <button type="button" id="export-backup" class="settings-row"><span data-icon="download"></span><span>Export vault backup (.json)</span></button>
-          <label class="settings-row cover-upload"><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
+          <label id="restore-backup-row" class="settings-row cover-upload" data-admin-only><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
         </div>
 
         <div class="settings-links">
           <button type="button" id="lock-vault-btn" class="text-button" data-action="lock">Lock vault</button>
           <button type="button" id="cloud-logout-btn" class="text-button" hidden>Lock &amp; sign out</button>
-          <button id="clear-samples" class="text-button danger" type="button">Remove samples</button>
+          <button id="clear-samples" class="text-button danger" type="button" data-admin-only>Remove samples</button>
         </div>
         <p class="inline-error" id="settings-error" role="alert"></p>
       </div>

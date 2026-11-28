@@ -544,7 +544,7 @@ function notify(message) {
 
 function setBusy(value) {
   busy = value;
-  document.querySelectorAll(".form-footer button, #clear-samples").forEach((button) => { button.disabled = value; });
+  document.querySelectorAll(".form-footer button, #clear-samples, #export-backup").forEach((button) => { button.disabled = value; });
 }
 
 /* ------------------------------------------------------------------
@@ -925,7 +925,9 @@ function renderHeartScore(bumpingOwner = null) {
 
 let pendingHeartDelta = 0;
 let heartFlushTimer = 0;
-async function flushHeartTaps() {
+async function flushHeartTaps(useKeepalive = false) {
+  clearTimeout(heartFlushTimer);
+  heartFlushTimer = 0;
   if (!pendingHeartDelta || !cloudMode || !cloudUser) return;
   const delta = pendingHeartDelta;
   pendingHeartDelta = 0;
@@ -933,7 +935,8 @@ async function flushHeartTaps() {
     const res = await apiFetch("/api/hearts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delta })
+      body: JSON.stringify({ delta }),
+      keepalive: Boolean(useKeepalive)
     });
     if (res?.hearts) {
       await persist((latest) => ({
@@ -960,12 +963,21 @@ function recordHeartTap() {
   state.hearts = next;
   renderHeartScore(who);
   if (database) {
-    persist((latest) => ({ ...latest, hearts: next })).catch(() => {});
+    persist((latest) => {
+      const cur = latest.hearts ?? { sajid: 0, flaka: 0 };
+      return {
+        ...latest,
+        hearts: {
+          sajid: (Number(cur.sajid) || 0) + (who === "sajid" ? 1 : 0),
+          flaka: (Number(cur.flaka) || 0) + (who === "flaka" ? 1 : 0)
+        }
+      };
+    }).catch(() => {});
   }
   if (cloudMode && cloudUser) {
     pendingHeartDelta += 1;
     clearTimeout(heartFlushTimer);
-    heartFlushTimer = setTimeout(flushHeartTaps, 600);
+    heartFlushTimer = setTimeout(() => flushHeartTaps(false), 600);
   }
 }
 
@@ -1013,19 +1025,19 @@ function refreshHome() {
 
 function refreshAnniversaryBanner() {
   const banner = $("#anniversary-banner");
-  const dismissedKey = `memories-sf-anniv-dismissed-${CURRENT_YEAR}`;
+  const now = new Date();
+  const dismissedKey = `memories-sf-anniv-dismissed-${now.getFullYear()}`;
   if (sessionStorage.getItem(dismissedKey)) {
     banner.hidden = true;
     return;
   }
   const [startYear, aMonth, aDay] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
-  const now = new Date();
   const thisYearAnniv = new Date(now.getFullYear(), aMonth - 1, aDay);
   const diffDays = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - thisYearAnniv) / dayMs);
   if (Math.abs(diffDays) <= 3 && now.getFullYear() > startYear) {
     const yearsCount = now.getFullYear() - startYear;
     $("#anniversary-banner-title").textContent = diffDays === 0
-      ? `Happy ${yearsCount}th Anniversary`
+      ? `Happy ${ordinal(yearsCount)} Anniversary`
       : `${yearsCount} years together`;
     $("#anniversary-banner-text").textContent = `Revisit your ${aDay} ${MONTHS[aMonth - 1]} moments across the years.`;
     banner.hidden = false;
@@ -2130,27 +2142,33 @@ function renderCoverPreview(ref) {
   $("#remove-cover-photo").hidden = !ref;
 }
 
-function canAccessSettings() {
+function isVaultAdmin() {
   return !cloudMode || !cloudUser || cloudUser.id === "sajid";
 }
 
 function syncSettingsVisibility() {
+  const admin = isVaultAdmin();
   const trigger = $("#settings-trigger");
-  if (trigger) trigger.hidden = !canAccessSettings();
+  if (trigger) trigger.hidden = false;
+  settings.querySelectorAll("[data-admin-only]").forEach((el) => {
+    if (el.id === "clear-samples") {
+      el.hidden = !admin || !state.memories.some((memory) => memory.sample);
+    } else {
+      el.hidden = !admin;
+    }
+  });
 }
 
 function openSettings() {
-  if (!canAccessSettings()) return;
   pendingCoverPhoto = undefined;
-  $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
   $("#settings-error").textContent = "";
   refreshCloudSettingsUI();
-  renderCoverPreview(state.coverPhoto);
+  if (isVaultAdmin()) renderCoverPreview(state.coverPhoto);
   openDialog(settings);
 }
 
 async function saveCoverPhotoNow(coverPhoto) {
-  if (busy) return;
+  if (busy || !isVaultAdmin()) return;
   setBusy(true);
   $("#settings-error").textContent = "";
   try {
@@ -2215,18 +2233,72 @@ function exportAnniversaryIcs() {
   notify("Calendar reminder downloaded");
 }
 
+async function makeThumbBlob(blob, maxSide = 560, quality = 0.8) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#faf7f0";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((out) => (out ? resolve(out) : reject(new Error("Encode failed"))), "image/jpeg", quality);
+    });
+  } catch {
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function exportVaultBackup() {
+  if (busy) return;
+  setBusy(true);
+  $("#settings-error").textContent = "";
   try {
     const photosOut = {};
     if (database) {
       const entries = await idbGetAllEntries("photos");
       for (const [id, record] of entries) {
         if (record?.blob) {
-          photosOut[`idb:${id}`] = await blobToDataUrl(record.blob);
-          photosOut[`cloud:${id}`] = photosOut[`idb:${id}`];
+          const dataUrl = await blobToDataUrl(record.blob);
+          photosOut[`idb:${id}`] = dataUrl;
+          photosOut[`cloud:${id}`] = dataUrl;
         }
       }
     }
+
+    // Also fetch any cloud photos uploaded from the other phone that aren't cached in this browser's IndexedDB
+    if (cloudMode && cloudUser) {
+      const cloudRefs = new Set();
+      if (state.coverPhoto?.startsWith("cloud:")) cloudRefs.add(state.coverPhoto);
+      for (const memory of state.memories) {
+        for (const ref of memoryPhotos(memory)) {
+          if (ref.startsWith("cloud:")) cloudRefs.add(ref);
+        }
+      }
+      const missingRefs = [...cloudRefs].filter((ref) => !photosOut[ref]);
+      if (missingRefs.length) notify(`Preparing backup (${missingRefs.length} cloud photos)…`);
+      for (const ref of missingRefs) {
+        const id = ref.slice(6);
+        try {
+          const res = await fetch(`/api/photos/${encodeURIComponent(id)}?size=full`, { credentials: "same-origin" });
+          if (res.ok) {
+            const blob = await res.blob();
+            photosOut[ref] = await blobToDataUrl(blob);
+          }
+        } catch {
+          // Keep exporting remaining photos even if one fails
+        }
+      }
+    }
+
     const payload = {
       app: "Ever Since",
       exportedAt: new Date().toISOString(),
@@ -2234,18 +2306,24 @@ async function exportVaultBackup() {
       author: state.author,
       coverPhoto: state.coverPhoto,
       memories: state.memories,
+      scheduleBlocks: (state.scheduleBlocks ?? []).filter((b) => !b.masked),
+      scheduleTemplates: state.scheduleTemplates ?? [],
+      hearts: state.hearts ?? { sajid: 0, flaka: 0 },
       embeddedPhotos: photosOut
     };
     downloadFile(`ever-since-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
     notify("Vault backup downloaded");
   } catch {
     notify("Could not export backup");
+  } finally {
+    setBusy(false);
   }
 }
 
 async function importVaultBackup(file) {
-  if (!file || busy) return;
+  if (!file || busy || !isVaultAdmin()) return;
   setBusy(true);
+  $("#settings-error").textContent = "";
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.memories)) throw new Error("Not a Memories SF backup file.");
@@ -2258,16 +2336,17 @@ async function importVaultBackup(file) {
       const dataUrl = embedded[ref];
       if (!dataUrl || !dataUrl.startsWith("data:image/")) return ref;
       const blob = await dataUrlToBlob(dataUrl);
+      const thumbBlob = await makeThumbBlob(blob);
       if (cloudMode && cloudUser) {
-        const uploaded = await uploadPhotoBlobsToCloud(blob, blob);
+        const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
         refMap.set(ref, uploaded.ref);
         return uploaded.ref;
       }
       const id = makeId("img");
       const hash = await hashBlob(blob);
-      if (database) await idbPut("photos", id, { blob, thumbBlob: blob, hash });
+      if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
       photoUrlCache.set(id, URL.createObjectURL(blob));
-      photoThumbCache.set(id, photoUrlCache.get(id));
+      photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
       const localRef = `idb:${id}`;
       refMap.set(ref, localRef);
       return localRef;
@@ -2278,8 +2357,37 @@ async function importVaultBackup(file) {
       const nextPhotos = [];
       for (const ref of memory.photos ?? []) nextPhotos.push(await restoreRef(ref));
       const record = { ...memory, photos: nextPhotos, sample: false };
+      if (cloudMode && cloudUser) {
+        const saved = await cloudUpsertMemory(record);
+        record.updatedAt = saved.memory?.updatedAt ?? new Date().toISOString();
+      }
       restoredMemories.push(record);
-      if (cloudMode && cloudUser) await cloudUpsertMemory(record);
+    }
+
+    const restoredBlocks = [];
+    if (Array.isArray(data.scheduleBlocks)) {
+      for (const block of data.scheduleBlocks) {
+        if (!block?.id || block.masked) continue;
+        const record = { ...block, masked: false };
+        if (cloudMode && cloudUser) {
+          const saved = await cloudUpsertScheduleBlock(record);
+          Object.assign(record, saved.block);
+        }
+        restoredBlocks.push(record);
+      }
+    }
+
+    const restoredTemplates = [];
+    if (Array.isArray(data.scheduleTemplates)) {
+      for (const tpl of data.scheduleTemplates) {
+        if (!tpl?.id || !Array.isArray(tpl.blocks) || !tpl.blocks.length) continue;
+        const record = { ...tpl };
+        if (cloudMode && cloudUser) {
+          const saved = await cloudUpsertScheduleTemplate(record);
+          Object.assign(record, saved.template);
+        }
+        restoredTemplates.push(record);
+      }
     }
 
     const coverPhoto = data.coverPhoto ? await restoreRef(data.coverPhoto) : state.coverPhoto;
@@ -2287,7 +2395,29 @@ async function importVaultBackup(file) {
     await persist((latest) => {
       const byId = new Map(latest.memories.map((m) => [m.id, m]));
       for (const m of restoredMemories) byId.set(m.id, m);
-      return { ...latest, anniversary, coverPhoto, memories: [...byId.values()] };
+
+      const blockById = new Map((latest.scheduleBlocks ?? []).map((b) => [b.id, b]));
+      for (const b of restoredBlocks) blockById.set(b.id, b);
+
+      const tplById = new Map((latest.scheduleTemplates ?? []).map((t) => [t.id, t]));
+      for (const t of restoredTemplates) tplById.set(t.id, t);
+
+      const mergedHearts = data.hearts
+        ? {
+            sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
+            flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
+          }
+        : (latest.hearts ?? { sajid: 0, flaka: 0 });
+
+      return {
+        ...latest,
+        anniversary,
+        coverPhoto,
+        memories: [...byId.values()],
+        scheduleBlocks: [...blockById.values()],
+        scheduleTemplates: [...tplById.values()],
+        hearts: mergedHearts
+      };
     });
     if (cloudMode && cloudUser) {
       await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled: state.lockEnabled, personalised: true });
@@ -2295,6 +2425,8 @@ async function importVaultBackup(file) {
     closeDialog(settings);
     refreshHome();
     renderTimeline(activeYear);
+    renderWeek();
+    renderHeartScore();
     notify(`Restored ${countLabel(restoredMemories.length)}`);
   } catch (err) {
     $("#settings-error").textContent = err?.message || "Could not restore backup file.";
@@ -2476,7 +2608,7 @@ async function syncWithCloud(full = false) {
       return {
         ...latest,
         anniversary: DEFAULT_ANNIVERSARY,
-        coverPhoto: data.settings?.coverPhoto ?? latest.coverPhoto,
+        coverPhoto: data.settings ? (data.settings.coverPhoto ?? null) : latest.coverPhoto,
         lockEnabled: data.settings ? data.settings.lockEnabled : latest.lockEnabled,
         personalised: data.settings ? data.settings.personalised : latest.personalised,
         author: cloudUser.displayName,
@@ -3380,10 +3512,17 @@ systemTheme.addEventListener("change", applyTheme);
 window.addEventListener("hashchange", () => showCurrentPage(true));
 document.addEventListener("visibilitychange", () => {
   syncClock();
-  if (!document.hidden && !$("#app-shell").hidden) {
+  if (document.hidden) {
+    if (pendingHeartDelta > 0) flushHeartTaps(true);
+    return;
+  }
+  if (!$("#app-shell").hidden) {
     if (cloudMode && cloudUser) syncWithCloud(false);
     else if (!cloudMode && state.lockEnabled !== false && !isWithinUnlockGrace()) lockJournal();
   }
+});
+window.addEventListener("pagehide", () => {
+  if (pendingHeartDelta > 0) flushHeartTaps(true);
 });
 
 $("#theme-toggle").addEventListener("click", () => {
@@ -3614,7 +3753,7 @@ $("#surprise-memory").addEventListener("click", () => {
 
 $("#open-anniversary-reel").addEventListener("click", () => openSearch("anniversary"));
 $("#dismiss-anniversary-banner").addEventListener("click", () => {
-  sessionStorage.setItem(`memories-sf-anniv-dismissed-${CURRENT_YEAR}`, "1");
+  sessionStorage.setItem(`memories-sf-anniv-dismissed-${new Date().getFullYear()}`, "1");
   $("#anniversary-banner").hidden = true;
 });
 
@@ -4080,7 +4219,7 @@ $("#delete-memory").addEventListener("click", async () => {
 $("#cover-photo-input").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   event.target.value = "";
-  if (!file || busy) return;
+  if (!file || busy || !isVaultAdmin()) return;
   try {
     const { ref } = await processPhotoFile(file);
     await saveCoverPhotoNow(ref);
@@ -4128,6 +4267,7 @@ $("#cloud-logout-btn").addEventListener("click", async () => {
   if (busy) return;
   setBusy(true);
   try {
+    if (pendingHeartDelta > 0) await flushHeartTaps(false);
     await apiFetch("/api/auth/logout", { method: "POST" });
     cloudUser = null;
     closeDialog(settings, true);
@@ -4148,7 +4288,7 @@ $("#entrance-passkey-btn").addEventListener("click", async () => {
 });
 
 $("#clear-samples").addEventListener("click", async () => {
-  if (busy || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
+  if (busy || !isVaultAdmin() || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
   setBusy(true);
   try {
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => !entry.sample) }));
