@@ -22,7 +22,7 @@
   <title>Ever Since</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128s" defer></script>
+  <script src="app.js?v=20261128t" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -386,7 +386,7 @@
         <div id="photo-section" class="photo-section">
           <div id="photo-list" class="photo-list"></div>
           <p id="photo-cover-hint" class="settings-note" hidden>Tap any photo to make it the cover.</p>
-          <label class="photo-picker"><span data-icon="image"></span> Add photos (up to 6)<input id="photos" type="file" accept="image/*" multiple></label>
+          <label class="photo-picker"><span data-icon="image"></span> <span id="photo-picker-label">Add photos (up to 6)</span><input id="photos" type="file" accept="image/*" multiple></label>
           <div id="exif-suggestion" class="exif-suggestion" hidden>
             <span id="exif-suggestion-text"></span>
             <button type="button" id="apply-exif-date" class="subtle">Use date</button>

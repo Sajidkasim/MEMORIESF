@@ -1739,6 +1739,7 @@ function openSearch(initialChip = "all") {
    New Memories Notifications (Topbar Bell + Activity Sheet)
 ------------------------------------------------------------------ */
 
+const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T22:45:00Z");
 let activityFilter = "all";
 let activitySessionCutoff = 0;
 let activityShowCleared = false;
@@ -1756,10 +1757,10 @@ function getActivityClearedMs() {
     const raw = localStorage.getItem(activityClearedKey());
     if (raw) {
       const ms = new Date(raw).getTime();
-      if (Number.isFinite(ms)) return ms;
+      if (Number.isFinite(ms)) return Math.max(ACTIVITY_BASELINE_MS, ms);
     }
   } catch {}
-  return 0;
+  return ACTIVITY_BASELINE_MS;
 }
 
 function getActivitySeenMs() {
@@ -1771,7 +1772,7 @@ function getActivitySeenMs() {
       if (Number.isFinite(ms)) return Math.max(ms, clearedMs);
     }
   } catch {}
-  return Math.max(clearedMs, Date.now() - 7 * 24 * 60 * 60 * 1000);
+  return clearedMs;
 }
 
 function memoryActivityTimeMs(memory) {
@@ -2193,7 +2194,13 @@ function clearEditorDraft() {
 function renderEditorFormat() {
   slideChoice($("#format-switch"), [...document.querySelectorAll("[data-format]")], letterDraft ? "letter" : "photo", "format");
   $("#letter-intro").hidden = !letterDraft;
-  $("#photo-section").hidden = letterDraft;
+  $("#photo-section").hidden = false;
+  const pickerLabel = $("#photo-picker-label");
+  if (pickerLabel) {
+    pickerLabel.textContent = letterDraft
+      ? "Add a photo (turns this into a photo memory)"
+      : "Add photos (up to 6)";
+  }
   $("#story-label").textContent = letterDraft ? "Your letter" : "Story";
   $("#story-optional").hidden = letterDraft;
   $("#memory-input-story").required = letterDraft;
@@ -2296,6 +2303,16 @@ function openEditor(memory = null, prefillYear = null) {
 const PRESTON_CENTER = [53.7632, -2.7031];
 const knownPlaces = {
   "Preston, UK": [53.7632, -2.7031],
+  "Moor Park, Preston": [53.7740, -2.6980],
+  "Moor Park High School, Preston": [53.7710, -2.6926],
+  "Moor Park Avenue, Preston": [53.7722, -2.6962],
+  "Deepdale Road, Preston": [53.7699, -2.6913],
+  "Deepdale Stadium (PNE), Preston": [53.7722, -2.6881],
+  "Deepdale Shopping Park, Preston": [53.7739, -2.6782],
+  "West View Leisure Centre, Preston": [53.7694, -2.6808],
+  "Cardinal Newman College, Preston": [53.7566, -2.6879],
+  "UCLan, Preston": [53.7630, -2.7074],
+  "Preston College, Fulwood": [53.7848, -2.6996],
   "Avenham Park, Preston": [53.7533, -2.7042],
   "Miller Park, Preston": [53.7536, -2.7086],
   "Winckley Square, Preston": [53.7568, -2.7034],
@@ -4855,7 +4872,13 @@ $("#photos").addEventListener("change", async (event) => {
         }
         if (hash) existingHashes.add(hash);
         draftPhotos.push(ref);
-        renderDraftPhotos();
+        if (letterDraft) {
+          letterDraft = false;
+          renderEditorFormat();
+          notify("Switched to photo memory");
+        } else {
+          renderDraftPhotos();
+        }
       } catch {
         $("#editor-error").textContent = "One or more photos couldn’t be opened. Try a JPG or PNG copy.";
       }
@@ -4898,7 +4921,7 @@ form.addEventListener("submit", async (event) => {
     story,
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
-    photos: letterDraft ? [] : [...draftPhotos],
+    photos: [...draftPhotos],
     place,
     milestone: $("#memory-milestone").checked,
     partnerNote: existing?.partnerNote ?? null,
