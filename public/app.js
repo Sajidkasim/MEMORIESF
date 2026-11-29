@@ -29,7 +29,15 @@ const icons = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
   bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
-  check: '<path d="m5 13 4 4L19 7"/>'
+  check: '<path d="m5 13 4 4L19 7"/>',
+  faith: '<path d="M18.2 14.8A7.2 7.2 0 0 1 9.2 5.8a7.4 7.4 0 1 0 9 9Z"/><path d="M16.5 4.5v3M15 6h3"/>',
+  play: '<polygon points="7 5 19 12 7 19 7 5"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4.2L5 21V5a1 1 0 0 1 1-1Z"/>',
+  "bookmark-filled": '<path fill="currentColor" d="M6 4h12a1 1 0 0 1 1 1v16l-7-4.2L5 21V5a1 1 0 0 1 1-1Z"/>',
+  external: '<path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -59,6 +67,7 @@ const scheduleDialog = $("#schedule-dialog");
 const templatesDialog = $("#templates-dialog");
 const heartsDialog = $("#hearts-dialog");
 const trashDialog = $("#trash-dialog");
+const faithGuideDialog = $("#faith-guide-dialog");
 const form = $("#memory-form");
 const scheduleForm = $("#schedule-form");
 
@@ -905,6 +914,9 @@ function updateClock() {
     updateNextAnniversaryPill(now);
     ensureDailyHearts();
   }
+  if (loadedFaithDayKey && faithUkDayKey(now) !== loadedFaithDayKey && !$("#faith")?.hidden) {
+    loadFaithDaily(false);
+  }
   let values;
   if (elapsed) {
     values = [...calendarDuration, now.getHours(), now.getMinutes(), now.getSeconds()];
@@ -1099,9 +1111,21 @@ function recordHeartTap() {
 function syncClock() {
   clearInterval(clockTimer);
   clockTimer = 0;
-  if ($("#app-shell").hidden || $("#home").hidden || document.hidden) return;
-  updateClock();
-  clockTimer = setInterval(updateClock, 1000);
+  if ($("#app-shell").hidden || document.hidden) return;
+  if (!$("#home").hidden) {
+    updateClock();
+    clockTimer = setInterval(updateClock, 1000);
+  } else if (!$("#faith").hidden) {
+    clockTimer = setInterval(() => {
+      if (activeFaithTab === "prayers") updatePrayerCountdown();
+      if (loadedFaithDayKey && faithUkDayKey() !== loadedFaithDayKey) {
+        loadFaithDaily(false);
+        renderDailyHadith(0);
+        renderDailyDua(0);
+        if (activeFaithTab === "prayers") loadFaithPrayers(true);
+      }
+    }, 1000);
+  }
 }
 
 function refreshEntranceBackdrop() {
@@ -4818,13 +4842,1742 @@ function renderWeek() {
 }
 
 /* ------------------------------------------------------------------
+   Faith Section (Shared Daily Ayah in Europe/London + Explore Guides)
+------------------------------------------------------------------ */
+
+const FAITH_UK_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+const FAITH_UK_PRETTY_FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short" });
+const FAITH_CACHE_PREFIX = "our-days-faith-indopak-v1:";
+
+// Curated verse references across Gratitude, Patience, Mercy, and Trust in Allah (no bundled translations)
+const FAITH_DAILY_ROTATION = [
+  { surah: 2, ayah: 286, theme: "Mercy" },
+  { surah: 14, ayah: 7, theme: "Gratitude" },
+  { surah: 2, ayah: 153, theme: "Patience" },
+  { surah: 65, ayah: 3, theme: "Trust in Allah" },
+  { surah: 2, ayah: 186, theme: "Mercy" },
+  { surah: 2, ayah: 152, theme: "Gratitude" },
+  { surah: 94, ayah: 5, theme: "Patience" },
+  { surah: 13, ayah: 28, theme: "Trust in Allah" },
+  { surah: 39, ayah: 53, theme: "Mercy" },
+  { surah: 16, ayah: 18, theme: "Gratitude" },
+  { surah: 3, ayah: 139, theme: "Patience" },
+  { surah: 9, ayah: 40, theme: "Trust in Allah" },
+  { surah: 6, ayah: 54, theme: "Mercy" },
+  { surah: 93, ayah: 5, theme: "Gratitude" },
+  { surah: 11, ayah: 115, theme: "Patience" },
+  { surah: 3, ayah: 159, theme: "Trust in Allah" },
+  { surah: 7, ayah: 156, theme: "Mercy" },
+  { surah: 31, ayah: 12, theme: "Gratitude" },
+  { surah: 16, ayah: 96, theme: "Patience" },
+  { surah: 20, ayah: 46, theme: "Trust in Allah" },
+  { surah: 21, ayah: 87, theme: "Mercy" },
+  { surah: 1, ayah: 2, theme: "Gratitude" },
+  { surah: 25, ayah: 63, theme: "Patience" },
+  { surah: 3, ayah: 173, theme: "Trust in Allah" },
+  { surah: 39, ayah: 10, theme: "Patience" },
+  { surah: 55, ayah: 13, theme: "Gratitude" },
+  { surah: 29, ayah: 69, theme: "Trust in Allah" },
+  { surah: 9, ayah: 129, theme: "Trust in Allah" }
+];
+
+const FAITH_EXPLORE_CARDS = [
+  {
+    id: "fatihah",
+    tag: "7 verses · Audio & meaning",
+    title: "Understanding Al-Fatihah",
+    intro: "Read the opening surah verse by verse with audio recitation, gentle reflections, and one-tap repeat so the words we say every day feel present and personal.",
+    tryThis: "Listen to one verse slowly and repeat it twice before your next prayer.",
+    cta: "Read & listen"
+  },
+  {
+    id: "salah",
+    tag: "Step-by-step guide",
+    title: "Finding focus in salah",
+    intro: "A calm, clear walk through every posture and phrase in prayer, with Arabic, pronunciation, and meaning side by side so standing before Allah feels unhurried.",
+    tryThis: "Before saying Allahu Akbar, take one quiet breath and remind yourself who you are standing in front of.",
+    cta: "Open guide"
+  },
+  {
+    id: "wudu",
+    tag: "9-step checklist",
+    title: "Wudu, step by step",
+    intro: "A simple step-by-step checklist for ablution, turning a quick wash into a peaceful reset before prayer.",
+    tryThis: "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.",
+    cta: "Open checklist"
+  },
+  {
+    id: "duas",
+    tag: "120+ authentic duas",
+    title: "Duas for everyday life",
+    intro: "Browse and search prophetic supplications for ordinary moments — morning, evening, leaving home, travelling, feeling heavy, and winding down at night.",
+    tryThis: "Pick one short dua for leaving the house or before sleep and keep it in mind this week.",
+    cta: "Browse duas"
+  }
+];
+
+const FATIHAH_REFLECTIONS = [
+  "Every meaningful action starts by remembering Allah’s mercy and care.",
+  "Gratitude shifts our focus from what feels missing to everything already given.",
+  "Two names of mercy side by side — mercy that encompasses everything, and special mercy for those who turn to Him.",
+  "A gentle reminder of perspective: today’s worries are temporary, and justice belongs with Him.",
+  "The heart of the surah — worship and asking for help belong together. We never carry life alone.",
+  "Asking for steadiness and clarity in every small decision, every single day.",
+  "Walking in the footsteps of those who stayed sincere, calm, and close to Allah."
+];
+
+const SALAH_STEPS = [
+  {
+    title: "Intention & facing the Qiblah",
+    text: "Stand calmly facing the Qiblah with wudu. Make a quiet intention in your heart for the prayer you are about to offer — no spoken words are needed."
+  },
+  {
+    title: "Opening Takbir (Standing)",
+    text: "Raise both hands beside your ears or shoulders, say Allahu Akbar, then place your right hand over your left on your chest and look gently toward the place of prostration.",
+    arabic: "اللَّهُ أَكْبَرُ",
+    translit: "Allahu Akbar",
+    meaning: "Allah is the Greatest."
+  },
+  {
+    title: "Reciting Al-Fatihah & a short surah",
+    text: "Recite Surah Al-Fatihah unhurriedly, pausing briefly at the end of each verse, followed by any short surah or passage you know in the first two units."
+  },
+  {
+    title: "Bowing (Ruku)",
+    text: "Say Allahu Akbar and bow with a straight back, hands resting on your knees. Pause calmly and say this three times:",
+    arabic: "سُبْحَانَ رَبِّيَ الْعَظِيمِ",
+    translit: "Subhana Rabbiyal-Azim",
+    meaning: "Glory be to my Lord, the Almighty."
+  },
+  {
+    title: "Rising from bowing",
+    text: "Stand back up completely straight, letting your body settle:",
+    arabic: "سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ — رَبَّنَا وَلَكَ الْحَمْدُ",
+    translit: "Sami’Allahu liman hamidah — Rabbana wa lakal-hamd",
+    meaning: "Allah hears whoever praises Him. Our Lord, to You belongs all praise."
+  },
+  {
+    title: "Prostration (Sujud)",
+    text: "Say Allahu Akbar and go down gently into prostration (forehead, nose, palms, knees, and toes resting calmly). Repeat three times, and make personal dua if you wish:",
+    arabic: "سُبْحَانَ رَبِّيَ الْأَعْلَى",
+    translit: "Subhana Rabbiyal-A’la",
+    meaning: "Glory be to my Lord, the Most High."
+  },
+  {
+    title: "Sitting between prostrations",
+    text: "Rise to a calm seated position between the two prostrations and say:",
+    arabic: "رَبِّ اغْفِرْ لِي",
+    translit: "Rabbighfir li",
+    meaning: "My Lord, forgive me."
+  },
+  {
+    title: "Tashahhud & Salam",
+    text: "In the final sitting, recite Tashahhud and send blessings upon the Prophet, make any personal dua, then turn your head to the right and to the left to close the prayer:",
+    arabic: "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ",
+    translit: "Assalamu alaykum wa rahmatullah",
+    meaning: "Peace and the mercy of Allah be upon you."
+  }
+];
+
+const WUDU_STEPS = [
+  {
+    title: "Intention & Bismillah",
+    text: "Begin with a calm intention in your heart to purify yourself for prayer, and say:",
+    arabic: "بِسْمِ اللَّهِ",
+    translit: "Bismillah",
+    meaning: "In the name of Allah."
+  },
+  {
+    title: "Wash both hands (3×)",
+    text: "Wash your right hand up to the wrist, then your left hand, passing water between the fingers three times."
+  },
+  {
+    title: "Rinse the mouth (3×)",
+    text: "Take a handful of water into your mouth, swirl it gently, and spit it out three times."
+  },
+  {
+    title: "Rinse the nose (3×)",
+    text: "Gently draw a little water into your nostrils with your right hand and clear it out with your left hand three times."
+  },
+  {
+    title: "Wash the face (3×)",
+    text: "Wash your entire face from the hairline to the chin and from ear to ear three times."
+  },
+  {
+    title: "Wash the arms to the elbows (3×)",
+    text: "Wash your right arm from fingertips up to and including the elbow three times, then repeat with your left arm."
+  },
+  {
+    title: "Wipe the head and ears (1×)",
+    text: "With wet hands, wipe once from the front of the hairline to the back of the head and back to the front, then gently wipe the inside and back of both ears."
+  },
+  {
+    title: "Wash both feet to the ankles (3×)",
+    text: "Wash your right foot up to and including the ankle three times, making sure water passes between the toes, then repeat with your left foot."
+  },
+  {
+    title: "Closing dua",
+    text: "After finishing wudu, you can say this short dua:",
+    arabic: "أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ",
+    translit: "Ashhadu an la ilaha illallahu wahdahu la sharika lah, wa ashhadu anna Muhammadan abduhu wa rasuluh",
+    meaning: "I bear witness that none has the right to be worshipped except Allah alone without partner, and I bear witness that Muhammad is His servant and messenger."
+  }
+];
+
+let activeFaithTab = "today";
+let loadedFaithDayKey = "";
+let currentFaithAyah = null;
+let faithAyahOffset = 0;
+let faithFetchInFlight = false;
+let faithAudio = null;
+let faithAudioPlaying = false;
+let guideAudio = null;
+let guideAudioUrl = "";
+let guideRepeatAudio = false;
+let cachedAyahs = new Map();
+let cachedSurahs = new Map();
+let cachedDuasData = null;
+let cachedHadithsData = null;
+let cachedPrayersData = null;
+let faithSavedItems = [];
+let faithSavedLoadedFor = "";
+let faithSavedFilter = "all";
+let hadithOffset = 0;
+let duaDailyOffset = 0;
+let activeDuaCategory = "all";
+let duaSearchQuery = "";
+let wuduCheckedSteps = new Set();
+
+function faithUkDayKey(date = new Date()) {
+  return FAITH_UK_DATE_FMT.format(date);
+}
+
+function faithCivilDayIndex(dayKey = faithUkDayKey()) {
+  const [y, m, d] = String(dayKey).split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / dayMs);
+}
+
+function faithDailyEntryFor(dayKey = faithUkDayKey(), offset = 0) {
+  const civilDays = faithCivilDayIndex(dayKey);
+  const len = FAITH_DAILY_ROTATION.length;
+  const idx = (((civilDays + offset) % len) + len) % len;
+  return { ...FAITH_DAILY_ROTATION[idx], index: idx };
+}
+
+const cardResizeTimers = new WeakMap();
+
+function smoothResizeCard(cardEl, mutateFn) {
+  if (!cardEl || cardEl.hidden || motion.matches) {
+    mutateFn();
+    return;
+  }
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  const prevTimer = cardResizeTimers.get(cardEl);
+  if (prevTimer) clearTimeout(prevTimer);
+
+  const fromH = cardEl.getBoundingClientRect().height;
+  wrap?.classList.remove("is-resizing");
+  cardEl.style.height = "";
+  mutateFn();
+  const toH = cardEl.getBoundingClientRect().height;
+  if (!fromH || !toH || Math.abs(toH - fromH) < 2) return;
+
+  cardEl.style.height = `${fromH}px`;
+  void cardEl.offsetHeight;
+  wrap?.classList.add("is-resizing");
+  cardEl.style.height = `${toH}px`;
+
+  const finish = () => {
+    cardEl.style.height = "";
+    wrap?.classList.remove("is-resizing");
+    cardResizeTimers.delete(cardEl);
+  };
+  const timer = setTimeout(finish, 360);
+  cardResizeTimers.set(cardEl, timer);
+}
+
+function transitionDeckCard(cardEl, dir, mutateFn) {
+  if (!dir || !cardEl || cardEl.hidden || motion.matches) {
+    mutateFn();
+    return;
+  }
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  if (wrap) {
+    const rect = cardEl.getBoundingClientRect();
+    const ghost = cardEl.cloneNode(true);
+    ghost.removeAttribute("id");
+    ghost.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    ghost.classList.add("faith-deck-ghost");
+    ghost.style.height = `${rect.height}px`;
+    ghost.setAttribute("aria-hidden", "true");
+    wrap.append(ghost);
+
+    const exitX = dir > 0 ? -84 : 84;
+    const exitRot = dir > 0 ? -3.4 : 3.4;
+    const ghostAnim = ghost.animate(
+      [
+        { opacity: 1, transform: "translate3d(0, 0, 0) rotate(0deg) scale(1)" },
+        { opacity: 0, transform: `translate3d(${exitX}px, 8px, 0) rotate(${exitRot}deg) scale(0.955)` }
+      ],
+      { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+    );
+    const removeGhost = () => ghost.remove();
+    ghostAnim.addEventListener("finish", removeGhost, { once: true });
+    setTimeout(removeGhost, 340);
+  }
+
+  smoothResizeCard(cardEl, mutateFn);
+
+  cardEl.getAnimations().forEach((a) => a.cancel());
+  cardEl.animate(
+    [
+      { opacity: 0.72, transform: "translate3d(0, 12px, 0) scale(0.958)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
+    ],
+    { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+  );
+}
+
+function attachHorizontalSwipe(cardEl, onStep) {
+  if (!cardEl) return;
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  let startX = 0;
+  let startY = 0;
+  let dx = 0;
+  let locked = "";
+
+  cardEl.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    if (event.target.closest("button, a, input")) return;
+    startX = event.touches[0].clientX;
+    startY = event.touches[0].clientY;
+    dx = 0;
+    locked = "";
+  }, { passive: true });
+
+  cardEl.addEventListener("touchmove", (event) => {
+    if (event.touches.length !== 1 || locked === "v") return;
+    const curDx = event.touches[0].clientX - startX;
+    const curDy = event.touches[0].clientY - startY;
+    if (!locked) {
+      if (Math.abs(curDy) > 12 && Math.abs(curDy) >= Math.abs(curDx)) {
+        locked = "v";
+        return;
+      }
+      if (Math.abs(curDx) > 14 && Math.abs(curDx) > Math.abs(curDy) * 1.25) {
+        locked = "h";
+        wrap?.classList.add("is-swiping");
+      } else {
+        return;
+      }
+    }
+    dx = curDx;
+    if (!motion.matches) {
+      const clamped = Math.max(-130, Math.min(130, dx));
+      const rot = (clamped * 0.028).toFixed(2);
+      cardEl.style.transform = `translate3d(${(clamped * 0.45).toFixed(1)}px, 0, 0) rotate(${rot}deg)`;
+    }
+  }, { passive: true });
+
+  const endSwipe = () => {
+    const hadHorizontal = locked === "h";
+    const finalDx = dx;
+    locked = "";
+    dx = 0;
+    wrap?.classList.remove("is-swiping");
+    if (hadHorizontal && Math.abs(finalDx) >= 44) {
+      cardEl.style.transform = "";
+      const step = finalDx < 0 ? 1 : -1;
+      triggerHaptic();
+      onStep(step);
+    } else if (hadHorizontal && !motion.matches) {
+      cardEl.animate(
+        [
+          { transform: cardEl.style.transform || "none" },
+          { transform: "translate3d(0, 0, 0) rotate(0deg)" }
+        ],
+        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      );
+      cardEl.style.transform = "";
+    } else {
+      cardEl.style.transform = "";
+    }
+  };
+
+  cardEl.addEventListener("touchend", endSwipe);
+  cardEl.addEventListener("touchcancel", endSwipe);
+}
+
+function toArabicDigits(num) {
+  const digits = "٠١٢٣٤٥٦٧٨٩";
+  return String(num).replace(/\d/g, (d) => digits[Number(d)]);
+}
+
+function clearFaithLocalCache() {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(FAITH_CACHE_PREFIX)) localStorage.removeItem(k);
+    }
+  } catch {}
+}
+
+function stopGuideAudio() {
+  if (guideAudio) {
+    try {
+      guideAudio.pause();
+      guideAudio.currentTime = 0;
+    } catch {}
+  }
+  guideAudioUrl = "";
+  document.querySelectorAll("[data-guide-play]").forEach((btn) => {
+    btn.classList.remove("is-playing");
+    btn.setAttribute("aria-pressed", "false");
+    const lbl = btn.querySelector("span:last-child");
+    const ic = btn.querySelector("span:first-child");
+    if (lbl) lbl.textContent = "Listen";
+    if (ic) withIcon(ic, "play");
+  });
+}
+
+function toggleGuideAudio(url, buttonEl) {
+  if (!url) return;
+  stopFaithAudio();
+  if (guideAudio && guideAudioUrl === url && !guideAudio.paused) {
+    stopGuideAudio();
+    return;
+  }
+  stopGuideAudio();
+  guideAudio = new Audio(url);
+  guideAudioUrl = url;
+  guideAudio.loop = guideRepeatAudio;
+  guideAudio.addEventListener("ended", () => {
+    if (!guideRepeatAudio) stopGuideAudio();
+  });
+  guideAudio.addEventListener("error", () => {
+    stopGuideAudio();
+    notify("Audio couldn’t play right now");
+  });
+  buttonEl.classList.add("is-playing");
+  buttonEl.setAttribute("aria-pressed", "true");
+  const lbl = buttonEl.querySelector("span:last-child");
+  const ic = buttonEl.querySelector("span:first-child");
+  if (lbl) lbl.textContent = "Pause";
+  if (ic) withIcon(ic, "pause");
+  guideAudio.play().catch(() => {
+    stopGuideAudio();
+    notify("Tap again to play recitation");
+  });
+}
+
+function stopFaithAudio() {
+  if (faithAudio) {
+    try {
+      faithAudio.pause();
+      faithAudio.currentTime = 0;
+    } catch {}
+  }
+  faithAudioPlaying = false;
+  syncFaithAudioButton();
+}
+
+function syncFaithAudioButton() {
+  const btn = $("#ayah-audio-btn");
+  const iconEl = $("#ayah-audio-icon");
+  const labelEl = $("#ayah-audio-label");
+  if (!btn || !iconEl || !labelEl) return;
+  btn.classList.toggle("is-playing", faithAudioPlaying);
+  btn.setAttribute("aria-pressed", String(faithAudioPlaying));
+  withIcon(iconEl, faithAudioPlaying ? "pause" : "play");
+  labelEl.textContent = faithAudioPlaying ? "Pause" : "Listen";
+}
+
+function toggleFaithAudio() {
+  if (!currentFaithAyah?.audioUrl) return;
+  stopGuideAudio();
+  if (faithAudioPlaying && faithAudio) {
+    faithAudio.pause();
+    faithAudioPlaying = false;
+    syncFaithAudioButton();
+    return;
+  }
+  if (!faithAudio || faithAudio.src !== currentFaithAyah.audioUrl) {
+    stopFaithAudio();
+    faithAudio = new Audio(currentFaithAyah.audioUrl);
+    faithAudio.preload = "none";
+    faithAudio.addEventListener("ended", () => {
+      faithAudioPlaying = false;
+      syncFaithAudioButton();
+    });
+    faithAudio.addEventListener("error", () => {
+      faithAudioPlaying = false;
+      syncFaithAudioButton();
+      notify("Audio couldn’t play right now");
+    });
+  }
+  faithAudioPlaying = true;
+  syncFaithAudioButton();
+  faithAudio.play().catch(() => {
+    faithAudioPlaying = false;
+    syncFaithAudioButton();
+    notify("Tap again to play recitation");
+  });
+}
+
+function setFaithTab(tab, moveFocus = false) {
+  activeFaithTab = ["today", "prayers", "explore", "saved"].includes(tab) ? tab : "today";
+  const tabGroup = $("#faith-tabs");
+  const buttons = [...document.querySelectorAll("[data-faith-tab]")];
+  slideChoice(tabGroup, buttons, activeFaithTab, "faithTab");
+  buttons.forEach((btn) => {
+    const selected = btn.dataset.faithTab === activeFaithTab;
+    btn.setAttribute("aria-selected", String(selected));
+    btn.tabIndex = selected ? 0 : -1;
+    if (selected && moveFocus) btn.focus();
+  });
+  $("#faith-today-panel").hidden = activeFaithTab !== "today";
+  $("#faith-prayers-panel").hidden = activeFaithTab !== "prayers";
+  $("#faith-explore-panel").hidden = activeFaithTab !== "explore";
+  $("#faith-saved-panel").hidden = activeFaithTab !== "saved";
+  if (activeFaithTab !== "today") stopFaithAudio();
+  if (activeFaithTab === "prayers") loadFaithPrayers(false);
+  if (activeFaithTab === "saved") {
+    loadFaithSaved().then(() => renderFaithSaved());
+  }
+}
+
+/* --- Private Per-User Saved Ayahs, Duas & Hadiths --- */
+
+function faithSavedStorageKey() {
+  return `our-days-faith-saved-${currentUserKey()}`;
+}
+
+function isFaithSaved(key) {
+  return faithSavedItems.some((item) => item.key === key);
+}
+
+function pulseButtonPop(btn) {
+  if (!btn || motion.matches) return;
+  btn.classList.remove("is-save-pop");
+  void btn.offsetWidth;
+  btn.classList.add("is-save-pop");
+  setTimeout(() => btn.classList.remove("is-save-pop"), 400);
+}
+
+function syncSingleSaveButton(btn, iconEl, labelEl, saved) {
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", String(saved));
+  if (iconEl) withIcon(iconEl, saved ? "bookmark-filled" : "bookmark");
+  if (labelEl) labelEl.textContent = saved ? "Saved" : "Save";
+}
+
+function syncTodaySaveButtons() {
+  if (currentFaithAyah) {
+    const key = `ayah:${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`;
+    syncSingleSaveButton($("#ayah-save-btn"), $("#ayah-save-icon"), $("#ayah-save-label"), isFaithSaved(key));
+  }
+  const duaIdx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+  const dua = cachedDuasData?.duas?.[duaIdx];
+  if (dua) {
+    const key = `dua:${dua.id}`;
+    syncSingleSaveButton($("#dua-daily-save-btn"), $("#dua-daily-save-icon"), $("#dua-daily-save-label"), isFaithSaved(key));
+  }
+  const hadithIdx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+  const hadith = orderedCompactHadiths()[hadithIdx];
+  if (hadith) {
+    const key = `hadith:${hadith.number || (hadithIdx + 1)}`;
+    syncSingleSaveButton($("#hadith-save-btn"), $("#hadith-save-icon"), $("#hadith-save-label"), isFaithSaved(key));
+  }
+}
+
+async function loadFaithSaved(force = false) {
+  const userKey = currentUserKey();
+  if (!force && faithSavedLoadedFor === userKey) return faithSavedItems;
+  try {
+    const raw = localStorage.getItem(faithSavedStorageKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    faithSavedItems = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    faithSavedItems = [];
+  }
+  faithSavedLoadedFor = userKey;
+  syncTodaySaveButtons();
+
+  if (cloudMode && cloudUser && navigator.onLine !== false) {
+    try {
+      const res = await apiFetch("/api/faith/saved");
+      if (Array.isArray(res?.items)) {
+        faithSavedItems = res.items;
+        try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
+        syncTodaySaveButtons();
+      }
+    } catch {}
+  }
+  return faithSavedItems;
+}
+
+async function toggleFaithSaved(item, triggerBtn = null) {
+  if (!item?.key) return;
+  triggerHaptic();
+  if (triggerBtn) pulseButtonPop(triggerBtn);
+  const existed = isFaithSaved(item.key);
+  if (existed) {
+    faithSavedItems = faithSavedItems.filter((x) => x.key !== item.key);
+  } else {
+    faithSavedItems = [{ ...item, createdAt: new Date().toISOString() }, ...faithSavedItems.filter((x) => x.key !== item.key)];
+  }
+  try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
+  syncTodaySaveButtons();
+  if (activeFaithTab === "saved") renderFaithSaved();
+  notify(existed ? "Removed from Saved" : "Saved to your Faith list");
+
+  if (cloudMode && cloudUser && navigator.onLine !== false) {
+    try {
+      if (existed) {
+        await apiFetch(`/api/faith/saved/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+      } else {
+        await apiFetch("/api/faith/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item)
+        });
+      }
+    } catch {}
+  }
+}
+
+function renderFaithSaved() {
+  const listEl = $("#faith-saved-list");
+  if (!listEl) return;
+  document.querySelectorAll("[data-saved-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.savedFilter === faithSavedFilter));
+  });
+
+  const filtered = faithSavedItems.filter((item) => faithSavedFilter === "all" || item.kind === faithSavedFilter);
+  listEl.replaceChildren();
+
+  if (!filtered.length) {
+    const empty = element("div", "saved-empty-card");
+    empty.append(
+      element("strong", "", faithSavedItems.length ? "Nothing in this category yet" : "Nothing saved yet"),
+      element("p", "", "Tap Save on any Ayah, Dua, or Hadith to keep it privately here for yourself.")
+    );
+    listEl.append(empty);
+    return;
+  }
+
+  for (const item of filtered) {
+    const card = element("article", "saved-card");
+    const head = element("div", "saved-card-head");
+    const kindLabel = item.kind === "ayah" ? "Ayah" : item.kind === "dua" ? "Dua" : "Hadith";
+    head.append(
+      element("span", "ayah-theme-badge", kindLabel),
+      element("span", "ayah-reference", item.subtitle || "")
+    );
+    card.append(head);
+
+    if (item.title && item.kind !== "hadith") {
+      card.append(element("h3", "saved-card-title", item.title));
+    }
+
+    let arabicEl = null;
+    if (item.arabic) {
+      arabicEl = element("p", "guide-arabic", item.arabic);
+      arabicEl.dir = "rtl";
+      arabicEl.lang = "ar";
+      if (item.kind === "hadith") arabicEl.hidden = true;
+      card.append(arabicEl);
+    }
+
+    let translitEl = null;
+    if (item.transliteration) {
+      translitEl = element("p", "guide-translit", item.transliteration);
+      translitEl.hidden = true;
+      card.append(translitEl);
+    }
+
+    if (item.translation) {
+      card.append(element("p", item.kind === "hadith" ? "hadith-text" : "guide-meaning", item.kind === "hadith" ? item.translation : `“${item.translation}”`));
+    }
+
+    const actions = element("div", "ayah-controls");
+    if (item.audioUrl) {
+      const playBtn = element("button", "subtle ayah-tool-btn");
+      playBtn.type = "button";
+      playBtn.dataset.guidePlay = item.audioUrl;
+      playBtn.setAttribute("aria-pressed", "false");
+      playBtn.append(withIcon(element("span"), "play"), element("span", "", "Listen"));
+      playBtn.addEventListener("click", () => toggleGuideAudio(item.audioUrl, playBtn));
+      actions.append(playBtn);
+    }
+    if (arabicEl && item.kind === "hadith") {
+      const arBtn = element("button", "subtle ayah-tool-btn", "Arabic");
+      arBtn.type = "button";
+      arBtn.setAttribute("aria-pressed", "false");
+      arBtn.addEventListener("click", () => {
+        const next = arabicEl.hidden;
+        arabicEl.hidden = !next;
+        if (next) {
+          arabicEl.classList.remove("faith-reveal-in");
+          void arabicEl.offsetWidth;
+          arabicEl.classList.add("faith-reveal-in");
+        }
+        arBtn.setAttribute("aria-pressed", String(next));
+      });
+      actions.append(arBtn);
+    }
+    if (translitEl) {
+      const trBtn = element("button", "subtle ayah-tool-btn", "Pronunciation");
+      trBtn.type = "button";
+      trBtn.setAttribute("aria-pressed", "false");
+      trBtn.addEventListener("click", () => {
+        const next = translitEl.hidden;
+        translitEl.hidden = !next;
+        if (next) {
+          translitEl.classList.remove("faith-reveal-in");
+          void translitEl.offsetWidth;
+          translitEl.classList.add("faith-reveal-in");
+        }
+        trBtn.setAttribute("aria-pressed", String(next));
+      });
+      actions.append(trBtn);
+    }
+    const copyBtn = element("button", "subtle ayah-tool-btn");
+    copyBtn.type = "button";
+    copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy"));
+    copyBtn.addEventListener("click", () => {
+      const text = [item.title, item.arabic, item.translation].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Copied")).catch(() => notify("Could not copy right now"));
+    });
+    const removeBtn = element("button", "subtle ayah-tool-btn");
+    removeBtn.type = "button";
+    removeBtn.setAttribute("aria-pressed", "true");
+    removeBtn.append(withIcon(element("span"), "bookmark-filled"), element("span", "", "Saved"));
+    removeBtn.addEventListener("click", () => toggleFaithSaved(item, removeBtn));
+
+    actions.append(copyBtn, removeBtn);
+    card.append(actions);
+    listEl.append(card);
+  }
+}
+
+function renderFaithExplore() {
+  const grid = $("#faith-explore-grid");
+  if (!grid || grid.children.length) return;
+  for (const card of FAITH_EXPLORE_CARDS) {
+    const article = element("article", "explore-card");
+    const head = element("div", "explore-card-head");
+    head.append(
+      element("span", "explore-provider", card.tag),
+      element("h2", "", card.title)
+    );
+    const intro = element("p", "explore-intro", card.intro);
+    const tryBox = element("div", "explore-try-box");
+    tryBox.append(
+      element("strong", "", "One small thing to try"),
+      element("p", "", card.tryThis)
+    );
+    const btn = element("button", "subtle explore-link");
+    btn.type = "button";
+    btn.dataset.openGuide = card.id;
+    btn.append(element("span", "", card.cta), withIcon(element("span"), "arrow-right"));
+    article.append(head, intro, tryBox, btn);
+    grid.append(article);
+  }
+}
+
+async function fetchSurahData(surahNum) {
+  if (cachedSurahs.has(surahNum)) return cachedSurahs.get(surahNum);
+  const cacheKey = `${FAITH_CACHE_PREFIX}surah:${surahNum}`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (saved?.ayahs?.length) {
+      cachedSurahs.set(surahNum, saved);
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch(`/api/faith/surah?surah=${surahNum}`);
+  } else {
+    const [res, indoRes] = await Promise.all([
+      fetch(
+        `https://api.alquran.cloud/v1/surah/${surahNum}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+        { headers: { Accept: "application/json" } }
+      ),
+      fetch(
+        `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surahNum}.json`,
+        { headers: { Accept: "application/json" } }
+      ).catch(() => null)
+    ]);
+    if (!res.ok) throw new Error("Couldn’t load this surah right now.");
+    const json = await res.json();
+    const indoJson = indoRes?.ok ? await indoRes.json().catch(() => null) : null;
+    const editions = Array.isArray(json?.data) ? json.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    if (!arabicEd?.ayahs?.length || !englishEd?.ayahs?.length) {
+      throw new Error("Couldn’t load this surah right now.");
+    }
+    const indoByVerse = new Map();
+    for (const v of indoJson?.chapter ?? []) {
+      if (v?.verse && v?.text) indoByVerse.set(Number(v.verse), String(v.text));
+    }
+    payload = {
+      surahNumber: Number(arabicEd.number) || surahNum,
+      surahNameArabic: arabicEd.name || "",
+      surahNameEnglish: arabicEd.englishName || `Surah ${surahNum}`,
+      surahNameMeaning: arabicEd.englishNameTranslation || "",
+      ayahCount: arabicEd.ayahs.length,
+      ayahs: arabicEd.ayahs.map((a, i) => {
+        const num = Number(a.numberInSurah) || (i + 1);
+        return {
+          numberInSurah: num,
+          arabic: indoByVerse.get(num) || a.text || "",
+          translation: englishEd.ayahs[i]?.text || "",
+          transliteration: translitEd?.ayahs?.[i]?.text || "",
+          audioUrl: audioEd?.ayahs?.[i]?.audio || ""
+        };
+      })
+    };
+  }
+  cachedSurahs.set(surahNum, payload);
+  try { localStorage.setItem(cacheKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+async function fetchDuasData() {
+  if (cachedDuasData) return cachedDuasData;
+  const cacheKey = `${FAITH_CACHE_PREFIX}duas:all`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (saved?.duas?.length) {
+      cachedDuasData = saved;
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch("/api/faith/duas");
+  } else {
+    const res = await fetch("https://ummahapi.com/api/duas", { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error("Couldn’t load duas right now.");
+    const json = await res.json();
+    const rawData = json?.data;
+    if (!Array.isArray(rawData?.duas)) throw new Error("Couldn’t load duas right now.");
+    payload = {
+      categories: (rawData.categories ?? []).map((c) => ({
+        id: String(c.id || ""),
+        name: String(c.name || ""),
+        count: Number(c.count) || 0
+      })),
+      duas: rawData.duas.map((d) => ({
+        id: d.id,
+        category: String(d.category || ""),
+        title: String(d.title || ""),
+        arabic: String(d.arabic || ""),
+        transliteration: String(d.transliteration || ""),
+        translation: String(d.translation || ""),
+        repeat: Number(d.repeat) || 1
+      }))
+    };
+  }
+  cachedDuasData = payload;
+  try { localStorage.setItem(cacheKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+function renderSurahInSheet(surahData, highlightAyah = 0, withFatihahNotes = false) {
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+  $("#faith-guide-heading").textContent = withFatihahNotes
+    ? "Understanding Al-Fatihah"
+    : `Surah ${surahData.surahNameEnglish}`;
+  $("#faith-guide-subtitle").textContent = `${surahData.surahNameMeaning ? `${surahData.surahNameMeaning} · ` : ""}${surahData.ayahCount} verses`;
+
+  const toolbar = element("div", "guide-toolbar");
+  const repeatBtn = element("button", "subtle ayah-tool-btn");
+  repeatBtn.type = "button";
+  repeatBtn.setAttribute("aria-pressed", String(guideRepeatAudio));
+  repeatBtn.append(withIcon(element("span"), "repeat"), element("span", "", guideRepeatAudio ? "Repeat ayah: On" : "Repeat ayah"));
+  repeatBtn.addEventListener("click", () => {
+    guideRepeatAudio = !guideRepeatAudio;
+    repeatBtn.setAttribute("aria-pressed", String(guideRepeatAudio));
+    repeatBtn.querySelector("span:last-child").textContent = guideRepeatAudio ? "Repeat ayah: On" : "Repeat ayah";
+    if (guideAudio) guideAudio.loop = guideRepeatAudio;
+  });
+
+  let showTranslit = withFatihahNotes;
+  const translitToggle = element("button", "subtle ayah-tool-btn", "Pronunciation");
+  translitToggle.type = "button";
+  translitToggle.setAttribute("aria-pressed", String(showTranslit));
+  translitToggle.addEventListener("click", () => {
+    showTranslit = !showTranslit;
+    translitToggle.setAttribute("aria-pressed", String(showTranslit));
+    body.querySelectorAll(".surah-translit-line").forEach((el) => { el.hidden = !showTranslit; });
+  });
+  toolbar.append(repeatBtn, translitToggle);
+  body.append(toolbar);
+
+  let highlightNode = null;
+  surahData.ayahs.forEach((a, idx) => {
+    const isTarget = highlightAyah && a.numberInSurah === highlightAyah;
+    const card = element("article", `surah-ayah-card${isTarget ? " is-highlighted" : ""}`);
+    if (isTarget) highlightNode = card;
+
+    const head = element("div", "surah-ayah-head");
+    head.append(
+      element("span", "ayah-reference", `${surahData.surahNumber}:${a.numberInSurah}`),
+      isTarget ? element("span", "ayah-theme-badge", "Today’s ayah") : element("span", "", "")
+    );
+
+    const arabic = element("p", "guide-arabic");
+    arabic.dir = "rtl";
+    arabic.lang = "ar";
+    arabic.append(
+      document.createTextNode(a.arabic),
+      element("span", "ayah-end-ornament", ` ﴿${toArabicDigits(a.numberInSurah)}﴾`)
+    );
+
+    const translit = element("p", "guide-translit surah-translit-line", a.transliteration || "");
+    translit.hidden = !showTranslit || !a.transliteration;
+
+    const meaning = element("p", "guide-meaning", a.translation);
+
+    const actions = element("div", "surah-ayah-actions");
+    if (a.audioUrl) {
+      const playBtn = element("button", "subtle");
+      playBtn.type = "button";
+      playBtn.dataset.guidePlay = a.audioUrl;
+      playBtn.setAttribute("aria-pressed", "false");
+      playBtn.append(withIcon(element("span"), "play"), element("span", "", "Listen"));
+      playBtn.addEventListener("click", () => toggleGuideAudio(a.audioUrl, playBtn));
+      actions.append(playBtn);
+    }
+    const saveItem = {
+      key: `ayah:${surahData.surahNumber}:${a.numberInSurah}`,
+      kind: "ayah",
+      title: `Surah ${surahData.surahNameEnglish}`,
+      subtitle: `${surahData.surahNumber}:${a.numberInSurah}`,
+      arabic: a.arabic,
+      transliteration: a.transliteration || "",
+      translation: a.translation,
+      audioUrl: a.audioUrl || ""
+    };
+    const saveBtn = element("button", "subtle");
+    saveBtn.type = "button";
+    const saveIcon = element("span");
+    const saveLbl = element("span");
+    saveBtn.append(saveIcon, saveLbl);
+    syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+    saveBtn.addEventListener("click", async () => {
+      await toggleFaithSaved(saveItem, saveBtn);
+      syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+    });
+
+    const copyBtn = element("button", "subtle");
+    copyBtn.type = "button";
+    copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy"));
+    copyBtn.addEventListener("click", () => {
+      const text = `${a.arabic}\n\n“${a.translation}”\n— Surah ${surahData.surahNameEnglish} (${surahData.surahNumber}:${a.numberInSurah})`;
+      navigator.clipboard?.writeText(text).then(() => notify("Ayah copied")).catch(() => notify("Could not copy right now"));
+    });
+    actions.append(saveBtn, copyBtn);
+
+    card.append(head, arabic, translit, meaning);
+    if (withFatihahNotes && FATIHAH_REFLECTIONS[idx]) {
+      card.append(element("p", "guide-reflection", FATIHAH_REFLECTIONS[idx]));
+    }
+    card.append(actions);
+    body.append(card);
+  });
+
+  if (highlightNode) {
+    requestAnimationFrame(() => highlightNode.scrollIntoView({ block: "center", behavior: "instant" }));
+  }
+}
+
+async function openSurahReader(surahNum, highlightAyah = 0, withFatihahNotes = false) {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = withFatihahNotes ? "Understanding Al-Fatihah" : `Surah ${surahNum}`;
+  $("#faith-guide-subtitle").textContent = "Loading verses…";
+  const body = $("#faith-guide-body");
+  body.replaceChildren(element("p", "settings-note", "Loading verses…"));
+  openDialog(faithGuideDialog);
+  try {
+    const data = await fetchSurahData(surahNum);
+    renderSurahInSheet(data, highlightAyah, withFatihahNotes);
+  } catch (err) {
+    body.replaceChildren(
+      element("p", "settings-note", err?.message || "Couldn’t load this surah right now."),
+      (() => {
+        const retry = element("button", "primary", "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", () => openSurahReader(surahNum, highlightAyah, withFatihahNotes));
+        return retry;
+      })()
+    );
+  }
+}
+
+function openSalahGuide() {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = "Finding focus in salah";
+  $("#faith-guide-subtitle").textContent = "Postures, words, and calm rhythm";
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+
+  const callout = element("div", "guide-callout");
+  callout.append(
+    element("strong", "", "One small thing to try"),
+    element("p", "", "Before saying Allahu Akbar, take one quiet breath and remind yourself who you are standing in front of.")
+  );
+  body.append(callout);
+
+  SALAH_STEPS.forEach((step, idx) => {
+    const card = element("article", "guide-step-card");
+    const head = element("div", "guide-step-head");
+    const titleWrap = element("div", "guide-step-title-wrap");
+    titleWrap.append(element("span", "guide-step-num", String(idx + 1)), element("h3", "", step.title));
+    head.append(titleWrap);
+    card.append(head, element("p", "guide-step-text", step.text));
+    if (step.arabic) {
+      const ar = element("p", "guide-arabic", step.arabic);
+      ar.dir = "rtl";
+      ar.lang = "ar";
+      card.append(ar);
+    }
+    if (step.translit) card.append(element("p", "guide-translit", step.translit));
+    if (step.meaning) card.append(element("p", "guide-meaning", `“${step.meaning}”`));
+    body.append(card);
+  });
+
+  openDialog(faithGuideDialog);
+}
+
+function openWuduGuide() {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = "Wudu, step by step";
+  $("#faith-guide-subtitle").textContent = "Tap steps to follow along";
+  const body = $("#faith-guide-body");
+
+  const renderSteps = () => {
+    body.replaceChildren();
+    const callout = element("div", "guide-callout");
+    callout.append(
+      element("strong", "", "One small thing to try"),
+      element("p", "", "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.")
+    );
+    body.append(callout);
+
+    if (wuduCheckedSteps.size > 0) {
+      const resetRow = element("div", "guide-toolbar");
+      resetRow.append(element("span", "ayah-reference", `${wuduCheckedSteps.size} of ${WUDU_STEPS.length} done`));
+      const resetBtn = element("button", "text-button", "Reset checklist");
+      resetBtn.type = "button";
+      resetBtn.addEventListener("click", () => {
+        wuduCheckedSteps.clear();
+        renderSteps();
+      });
+      resetRow.append(resetBtn);
+      body.append(resetRow);
+    }
+
+    WUDU_STEPS.forEach((step, idx) => {
+      const checked = wuduCheckedSteps.has(idx);
+      const card = element("article", `guide-step-card${checked ? " is-checked" : ""}`);
+      const head = element("div", "guide-step-head");
+      const titleWrap = element("div", "guide-step-title-wrap");
+      titleWrap.append(element("span", "guide-step-num", String(idx + 1)), element("h3", "", step.title));
+      const checkBtn = withIcon(element("button", "guide-check-btn"), "check");
+      checkBtn.type = "button";
+      checkBtn.setAttribute("aria-label", checked ? `Unmark step ${idx + 1}` : `Mark step ${idx + 1} complete`);
+      checkBtn.setAttribute("aria-pressed", String(checked));
+      checkBtn.addEventListener("click", () => {
+        if (wuduCheckedSteps.has(idx)) wuduCheckedSteps.delete(idx);
+        else wuduCheckedSteps.add(idx);
+        renderSteps();
+      });
+      head.append(titleWrap, checkBtn);
+      card.append(head, element("p", "guide-step-text", step.text));
+      if (step.arabic) {
+        const ar = element("p", "guide-arabic", step.arabic);
+        ar.dir = "rtl";
+        ar.lang = "ar";
+        card.append(ar);
+      }
+      if (step.translit) card.append(element("p", "guide-translit", step.translit));
+      if (step.meaning) card.append(element("p", "guide-meaning", `“${step.meaning}”`));
+      body.append(card);
+    });
+  };
+
+  renderSteps();
+  openDialog(faithGuideDialog);
+}
+
+function renderDuasSheet(data) {
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+  $("#faith-guide-subtitle").textContent = `${data.duas.length} everyday duas · Arabic, pronunciation & meaning`;
+
+  const searchWrap = element("div", "search-input-wrap");
+  const searchInput = element("input");
+  searchInput.type = "search";
+  searchInput.placeholder = "Search duas (e.g. sleep, travel, anxiety, morning)…";
+  searchInput.value = duaSearchQuery;
+  searchWrap.append(withIcon(element("span"), "search"), searchInput);
+  body.append(searchWrap);
+
+  const catStrip = element("div", "dua-cat-strip");
+  catStrip.setAttribute("role", "group");
+  catStrip.setAttribute("aria-label", "Dua categories");
+  const allCategories = [{ id: "all", name: "All" }, ...data.categories.slice(0, 14)];
+
+  const listWrap = element("div", "faith-inner");
+
+  const renderCards = () => {
+    catStrip.replaceChildren();
+    for (const cat of allCategories) {
+      const chip = element("button", "chip", cat.name);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(activeDuaCategory === cat.id));
+      chip.addEventListener("click", () => {
+        activeDuaCategory = cat.id;
+        renderCards();
+      });
+      catStrip.append(chip);
+    }
+
+    const q = duaSearchQuery.trim().toLowerCase();
+    const filtered = data.duas.filter((d) => {
+      if (activeDuaCategory !== "all" && d.category !== activeDuaCategory) return false;
+      if (!q) return true;
+      return `${d.title} ${d.translation} ${d.transliteration} ${d.category}`.toLowerCase().includes(q);
+    });
+
+    listWrap.replaceChildren();
+    if (!filtered.length) {
+      listWrap.append(element("p", "settings-note", "No matching duas found."));
+      return;
+    }
+
+    for (const dua of filtered.slice(0, 40)) {
+      const card = element("article", "dua-card");
+      const head = element("div", "dua-card-head");
+      head.append(element("h3", "", dua.title));
+      if (dua.repeat > 1) head.append(element("span", "dua-repeat-pill", `${dua.repeat}×`));
+      card.append(head);
+
+      if (dua.arabic) {
+        const ar = element("p", "guide-arabic", dua.arabic);
+        ar.dir = "rtl";
+        ar.lang = "ar";
+        card.append(ar);
+      }
+      if (dua.transliteration) card.append(element("p", "guide-translit", dua.transliteration));
+      if (dua.translation) card.append(element("p", "guide-meaning", `“${dua.translation}”`));
+
+      const actions = element("div", "dua-card-actions");
+      const saveItem = {
+        key: `dua:${dua.id}`,
+        kind: "dua",
+        title: dua.title,
+        subtitle: dua.repeat > 1 ? `${dua.repeat}×` : "Everyday dua",
+        arabic: dua.arabic || "",
+        transliteration: dua.transliteration || "",
+        translation: dua.translation || "",
+        audioUrl: ""
+      };
+      const saveBtn = element("button", "subtle");
+      saveBtn.type = "button";
+      const saveIcon = element("span");
+      const saveLbl = element("span");
+      saveBtn.append(saveIcon, saveLbl);
+      syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+      saveBtn.addEventListener("click", async () => {
+        await toggleFaithSaved(saveItem, saveBtn);
+        syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+      });
+      const copyBtn = element("button", "subtle");
+      copyBtn.type = "button";
+      copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy dua"));
+      copyBtn.addEventListener("click", () => {
+        const text = [dua.title, dua.arabic, dua.transliteration, dua.translation].filter(Boolean).join("\n\n");
+        navigator.clipboard?.writeText(text).then(() => notify("Dua copied")).catch(() => notify("Could not copy right now"));
+      });
+      actions.append(saveBtn, copyBtn);
+      card.append(actions);
+      listWrap.append(card);
+    }
+  };
+
+  searchInput.addEventListener("input", () => {
+    duaSearchQuery = searchInput.value;
+    renderCards();
+  });
+
+  body.append(catStrip, listWrap);
+  renderCards();
+}
+
+async function openDuasLibrary() {
+  stopFaithAudio();
+  stopGuideAudio();
+  activeDuaCategory = "all";
+  duaSearchQuery = "";
+  $("#faith-guide-heading").textContent = "Duas for everyday life";
+  $("#faith-guide-subtitle").textContent = "Loading duas…";
+  const body = $("#faith-guide-body");
+  body.replaceChildren(element("p", "settings-note", "Loading everyday duas…"));
+  openDialog(faithGuideDialog);
+  try {
+    const data = await fetchDuasData();
+    renderDuasSheet(data);
+  } catch (err) {
+    body.replaceChildren(
+      element("p", "settings-note", err?.message || "Couldn’t load duas right now."),
+      (() => {
+        const retry = element("button", "primary", "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", openDuasLibrary);
+        return retry;
+      })()
+    );
+  }
+}
+
+function openFaithGuide(id) {
+  if (id === "fatihah") openSurahReader(1, 0, true);
+  else if (id === "salah") openSalahGuide();
+  else if (id === "wudu") openWuduGuide();
+  else if (id === "duas") openDuasLibrary();
+}
+
+function renderFaithAyah(data, entry, slideDir = 0) {
+  currentFaithAyah = data;
+  loadedFaithDayKey = data.dayKey || faithUkDayKey();
+  $("#faith-loading").hidden = true;
+  $("#faith-error-box").hidden = true;
+  const card = $("#ayah-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#ayah-theme-badge").textContent = faithAyahOffset === 0 ? `Today · ${entry.theme}` : entry.theme;
+    const resetBtn = $("#ayah-today-reset");
+    if (resetBtn) resetBtn.hidden = faithAyahOffset === 0;
+    $("#ayah-reference").textContent = `${data.surahNumber}:${data.ayahNumber}`;
+
+    const arabicEl = $("#ayah-arabic");
+    arabicEl.replaceChildren(
+      document.createTextNode(data.arabic),
+      element("span", "ayah-end-ornament", ` ﴿${toArabicDigits(data.ayahNumber)}﴾`)
+    );
+
+    const translitEl = $("#ayah-transliteration");
+    const translitBtn = $("#ayah-translit-btn");
+    if (data.transliteration) {
+      translitEl.textContent = data.transliteration;
+      translitEl.hidden = true;
+      translitBtn.hidden = false;
+      translitBtn.setAttribute("aria-pressed", "false");
+    } else {
+      translitEl.hidden = true;
+      translitBtn.hidden = true;
+    }
+
+    $("#ayah-translation").textContent = `“${data.translation}”`;
+    $("#ayah-credit").textContent = `Surah ${data.surahNameEnglish} · Ayah ${data.ayahNumber}`;
+
+    const audioBtn = $("#ayah-audio-btn");
+    audioBtn.hidden = !data.audioUrl;
+    stopFaithAudio();
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function fetchFaithDailyDirect(surah, ayah, dayKey) {
+  const [res, indoRes] = await Promise.all([
+    fetch(
+      `https://api.alquran.cloud/v1/ayah/${surah}:${ayah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+      { headers: { Accept: "application/json" } }
+    ),
+    fetch(
+      `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}/${ayah}.json`,
+      { headers: { Accept: "application/json" } }
+    ).catch(() => null)
+  ]);
+  if (!res.ok) throw new Error("Couldn’t load today’s ayah right now.");
+  const json = await res.json();
+  const indoJson = indoRes?.ok ? await indoRes.json().catch(() => null) : null;
+  const editions = Array.isArray(json?.data) ? json.data : [];
+  const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+  const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+  const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+  const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+  const arabicText = indoJson?.text || arabicEd?.text || "";
+  if (!arabicText || !englishEd?.text) {
+    throw new Error("Couldn’t load today’s ayah right now.");
+  }
+  return {
+    surahNumber: Number(arabicEd?.surah?.number) || surah,
+    ayahNumber: Number(arabicEd?.numberInSurah) || ayah,
+    surahNameArabic: arabicEd?.surah?.name || "",
+    surahNameEnglish: arabicEd?.surah?.englishName || englishEd.surah?.englishName || `Surah ${surah}`,
+    surahNameMeaning: arabicEd?.surah?.englishNameTranslation || "",
+    arabic: arabicText,
+    translation: englishEd.text,
+    transliteration: translitEd?.text || "",
+    audioUrl: audioEd?.audio || "",
+    dayKey
+  };
+}
+
+async function fetchFaithAyahByRef(surah, ayah, dayKey) {
+  const memKey = `${surah}:${ayah}`;
+  if (cachedAyahs.has(memKey)) return { ...cachedAyahs.get(memKey), dayKey };
+  const lsKey = `${FAITH_CACHE_PREFIX}ayah:${memKey}`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+    if (saved?.arabic && saved?.translation) {
+      cachedAyahs.set(memKey, saved);
+      return { ...saved, dayKey };
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch(`/api/faith/daily?surah=${surah}&ayah=${ayah}`);
+  } else {
+    payload = await fetchFaithDailyDirect(surah, ayah, dayKey);
+  }
+  cachedAyahs.set(memKey, payload);
+  try { localStorage.setItem(lsKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+async function loadFaithDaily(force = false, slideDir = 0) {
+  if ($("#app-shell").hidden) return;
+  const now = new Date();
+  const dayKey = faithUkDayKey(now);
+  const datePill = $("#faith-date-label");
+  if (datePill) datePill.textContent = `${FAITH_UK_PRETTY_FMT.format(now)} · UK`;
+
+  if (loadedFaithDayKey && loadedFaithDayKey !== dayKey) {
+    faithAyahOffset = 0;
+    hadithOffset = 0;
+    duaDailyOffset = 0;
+  }
+
+  const entry = faithDailyEntryFor(dayKey, faithAyahOffset);
+  if (!force && !slideDir && currentFaithAyah && loadedFaithDayKey === dayKey && currentFaithAyah.surahNumber === entry.surah && currentFaithAyah.ayahNumber === entry.ayah) {
+    return;
+  }
+
+  const memKey = `${entry.surah}:${entry.ayah}`;
+  if (!force && cachedAyahs.has(memKey)) {
+    renderFaithAyah({ ...cachedAyahs.get(memKey), dayKey }, entry, slideDir);
+    return;
+  }
+
+  if (faithFetchInFlight) return;
+  faithFetchInFlight = true;
+  if (!slideDir) {
+    $("#ayah-card").hidden = true;
+    $("#faith-error-box").hidden = true;
+    $("#faith-loading").hidden = false;
+  }
+
+  try {
+    const payload = await fetchFaithAyahByRef(entry.surah, entry.ayah, dayKey);
+    renderFaithAyah(payload, entry, slideDir);
+    // Quietly pre-warm the next ayah so swiping feels instant
+    const nextEntry = faithDailyEntryFor(dayKey, faithAyahOffset + 1);
+    fetchFaithAyahByRef(nextEntry.surah, nextEntry.ayah, dayKey).catch(() => {});
+  } catch {
+    $("#faith-loading").hidden = true;
+    $("#ayah-card").hidden = true;
+    $("#faith-error-text").textContent = "Please check your connection and try again, or spend a few minutes in Explore.";
+    $("#faith-error-box").hidden = false;
+  } finally {
+    faithFetchInFlight = false;
+  }
+}
+
+function stepFaithAyah(step) {
+  faithAyahOffset += step;
+  loadFaithDaily(false, step);
+}
+
+/* --- Swipeable Hadith of the Day --- */
+
+async function fetchHadithsData() {
+  if (cachedHadithsData) return cachedHadithsData;
+  const lsKey = `${FAITH_CACHE_PREFIX}hadiths:nawawi`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+    if (saved?.hadiths?.length) {
+      cachedHadithsData = saved;
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch("/api/faith/hadiths");
+  } else {
+    const [enRes, arRes] = await Promise.all([
+      fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-nawawi.min.json", { headers: { Accept: "application/json" } }),
+      fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-nawawi.min.json", { headers: { Accept: "application/json" } })
+    ]);
+    if (!enRes.ok) throw new Error("Couldn’t load hadiths right now.");
+    const enJson = await enRes.json();
+    const arJson = arRes.ok ? await arRes.json() : null;
+    const cleanHadith = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arByNum = new Map();
+    for (const h of arJson?.hadiths ?? []) {
+      if (h?.hadithnumber && h?.text) arByNum.set(Number(h.hadithnumber), cleanHadith(h.text));
+    }
+    const hadiths = (enJson?.hadiths ?? [])
+      .filter((h) => h?.text && cleanHadith(h.text).length > 12)
+      .map((h) => ({
+        number: Number(h.hadithnumber) || 0,
+        english: cleanHadith(h.text),
+        arabic: arByNum.get(Number(h.hadithnumber)) || ""
+      }));
+    if (!hadiths.length) throw new Error("Couldn’t load hadiths right now.");
+    payload = { total: hadiths.length, hadiths };
+  }
+  cachedHadithsData = payload;
+  try { localStorage.setItem(lsKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+function orderedCompactHadiths() {
+  const raw = cachedHadithsData?.hadiths ?? [];
+  // Prefer concise, crisp hadiths (<= 460 chars) in the swipe deck while still keeping longer ones readable
+  const concise = raw.filter((h) => (h.english || "").length <= 460);
+  const longer = raw.filter((h) => (h.english || "").length > 460);
+  return concise.length >= 12 ? [...concise, ...longer] : raw;
+}
+
+function renderDailyHadith(slideDir = 0) {
+  const list = orderedCompactHadiths();
+  if (!list.length) return;
+  const dayIdx = faithCivilDayIndex();
+  const len = list.length;
+  const idx = (((dayIdx + hadithOffset) % len) + len) % len;
+  const item = list[idx];
+
+  $("#hadith-loading").hidden = true;
+  $("#hadith-error-box").hidden = true;
+  const card = $("#hadith-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#hadith-heading").textContent = hadithOffset === 0 ? "Hadith of the day" : "Hadith";
+    $("#hadith-today-reset").hidden = hadithOffset === 0;
+    $("#hadith-counter").textContent = `#${item.number || (idx + 1)}`;
+
+    const cleanHtml = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arEl = $("#hadith-arabic");
+    const arBtn = $("#hadith-arabic-btn");
+    const cleanAr = cleanHtml(item.arabic);
+    if (cleanAr) {
+      arEl.textContent = cleanAr;
+      arEl.hidden = true;
+      arBtn.hidden = false;
+      arBtn.setAttribute("aria-pressed", "false");
+    } else {
+      arEl.hidden = true;
+      arBtn.hidden = true;
+    }
+
+    $("#hadith-text").textContent = cleanHtml(item.english);
+    $("#hadith-ref").textContent = `Hadith ${item.number || (idx + 1)} of ${len}`;
+    card.dataset.currentHadithIdx = String(idx);
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function loadDailyHadith() {
+  if ($("#app-shell").hidden) return;
+  if (cachedHadithsData?.hadiths?.length) {
+    renderDailyHadith(0);
+    return;
+  }
+  $("#hadith-card").hidden = true;
+  $("#hadith-error-box").hidden = true;
+  $("#hadith-loading").hidden = false;
+  try {
+    await fetchHadithsData();
+    renderDailyHadith(0);
+  } catch {
+    $("#hadith-loading").hidden = true;
+    $("#hadith-error-box").hidden = false;
+  }
+}
+
+function stepDailyHadith(step) {
+  if (!cachedHadithsData?.hadiths?.length) return;
+  hadithOffset += step;
+  renderDailyHadith(step);
+}
+
+/* --- Swipeable Dua of the Day --- */
+
+function renderDailyDua(slideDir = 0) {
+  const list = cachedDuasData?.duas ?? [];
+  if (!list.length) return;
+  const dayIdx = faithCivilDayIndex();
+  const len = list.length;
+  const idx = (((dayIdx + duaDailyOffset) % len) + len) % len;
+  const dua = list[idx];
+
+  $("#dua-daily-loading").hidden = true;
+  $("#dua-daily-error-box").hidden = true;
+  const card = $("#dua-daily-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#dua-daily-badge").textContent = duaDailyOffset === 0 ? "Dua of the day" : "Everyday dua";
+    $("#dua-today-reset").hidden = duaDailyOffset === 0;
+    $("#dua-daily-counter").textContent = `${idx + 1} / ${len}`;
+    $("#dua-daily-title").textContent = dua.title;
+
+    const repEl = $("#dua-daily-repeat");
+    if (dua.repeat > 1) {
+      repEl.textContent = `${dua.repeat}×`;
+      repEl.hidden = false;
+    } else {
+      repEl.hidden = true;
+    }
+
+    $("#dua-daily-arabic").textContent = dua.arabic || "";
+    $("#dua-daily-arabic").hidden = !dua.arabic;
+
+    const trEl = $("#dua-daily-translit");
+    const trBtn = $("#dua-daily-translit-btn");
+    if (dua.transliteration) {
+      trEl.textContent = dua.transliteration;
+      trEl.hidden = true;
+      trBtn.hidden = false;
+      trBtn.setAttribute("aria-pressed", "false");
+    } else {
+      trEl.hidden = true;
+      trBtn.hidden = true;
+    }
+
+    $("#dua-daily-meaning").textContent = dua.translation ? `“${dua.translation}”` : "";
+    card.dataset.currentDuaIdx = String(idx);
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function loadDailyDua() {
+  if ($("#app-shell").hidden) return;
+  if (cachedDuasData?.duas?.length) {
+    renderDailyDua(0);
+    return;
+  }
+  $("#dua-daily-card").hidden = true;
+  $("#dua-daily-error-box").hidden = true;
+  $("#dua-daily-loading").hidden = false;
+  try {
+    await fetchDuasData();
+    renderDailyDua(0);
+  } catch {
+    $("#dua-daily-loading").hidden = true;
+    $("#dua-daily-error-box").hidden = false;
+  }
+}
+
+function stepDailyDua(step) {
+  if (!cachedDuasData?.duas?.length) return;
+  duaDailyOffset += step;
+  renderDailyDua(step);
+}
+
+/* --- Quwwatul Islam Masjid (Preston) Live Prayer Times --- */
+
+const UK_TIME_PARTS_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false
+});
+
+function parseAmPmToSec(str) {
+  const m = String(str || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return -1;
+  let h = Number(m[1]) % 12;
+  const min = Number(m[2]);
+  if (m[3].toUpperCase() === "PM") h += 12;
+  return h * 3600 + min * 60;
+}
+
+function ukNowSeconds() {
+  const parts = UK_TIME_PARTS_FMT.formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === "hour")?.value || 0) % 24;
+  const m = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  const s = Number(parts.find((p) => p.type === "second")?.value || 0);
+  return h * 3600 + m * 60 + s;
+}
+
+function formatCountdownSec(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `in ${h}h ${m}m`;
+  if (m > 0) return `in ${m}m ${sec}s`;
+  return `in ${sec}s`;
+}
+
+function updatePrayerCountdown() {
+  if (!cachedPrayersData?.prayers?.length) return;
+  const prayers = cachedPrayersData.prayers;
+  const nowSec = ukNowSeconds();
+  let nextIdx = -1;
+  let diffSec = 0;
+
+  for (let i = 0; i < prayers.length; i++) {
+    const t = parseAmPmToSec(prayers[i].jamaah);
+    if (t > nowSec) {
+      nextIdx = i;
+      diffSec = t - nowSec;
+      break;
+    }
+  }
+  let isTomorrow = false;
+  if (nextIdx === -1) {
+    nextIdx = 0;
+    isTomorrow = true;
+    const fajrSec = parseAmPmToSec(prayers[0].jamaah);
+    diffSec = (86400 - nowSec) + Math.max(0, fajrSec);
+  }
+
+  const nextP = prayers[nextIdx];
+  $("#prayer-next-label").textContent = isTomorrow ? "Next Jama’ah (Tomorrow)" : "Next Jama’ah";
+  $("#prayer-next-name").textContent = `${nextP.name} · ${nextP.jamaah}`;
+  $("#prayer-next-countdown").textContent = formatCountdownSec(diffSec);
+
+  document.querySelectorAll("#prayer-rows .prayer-row[data-prayer-idx]").forEach((row) => {
+    const isNext = Number(row.dataset.prayerIdx) === nextIdx;
+    row.classList.toggle("is-next", isNext);
+    const tag = row.querySelector(".prayer-row-next-tag");
+    if (tag) tag.hidden = !isNext;
+  });
+}
+
+function renderFaithPrayers(data) {
+  cachedPrayersData = data;
+  $("#prayers-loading").hidden = true;
+  $("#prayers-error-box").hidden = true;
+  $("#prayers-content").hidden = false;
+
+  $("#prayer-hijri").textContent = data.hijri || "";
+  $("#prayer-jumuah-khutbah").textContent = data.jumuah?.khutbah || "12:40 PM";
+  $("#prayer-jumuah-salah").textContent = data.jumuah?.salah || "1:00 PM";
+
+  const rowsEl = $("#prayer-rows");
+  rowsEl.replaceChildren();
+  data.prayers.forEach((p, idx) => {
+    const row = element("div", "prayer-row");
+    row.dataset.prayerIdx = String(idx);
+    const nameWrap = element("span", "prayer-row-name");
+    const ar = element("span", "prayer-row-ar", p.arabic || "");
+    ar.lang = "ar";
+    const en = element("span", "prayer-row-en", p.name);
+    const nextTag = element("span", "prayer-row-next-tag", "Next");
+    nextTag.hidden = true;
+    nameWrap.append(ar, en, nextTag);
+    row.append(
+      nameWrap,
+      element("span", "prayer-time-begins", p.begins),
+      element("span", "prayer-time-jamaah", p.jamaah)
+    );
+    rowsEl.append(row);
+
+    // Insert Sunrise right after Fajr
+    if (idx === 0 && data.sunrise) {
+      const sunRow = element("div", "prayer-row is-sunrise");
+      const sunName = element("span", "prayer-row-name");
+      const sunAr = element("span", "prayer-row-ar", "الشروق");
+      sunAr.lang = "ar";
+      sunName.append(sunAr, element("span", "prayer-row-en", "Sunrise"));
+      sunRow.append(
+        sunName,
+        element("span", "prayer-time-begins", data.sunrise),
+        element("span", "prayer-time-jamaah", "—")
+      );
+      rowsEl.append(sunRow);
+    }
+  });
+
+  updatePrayerCountdown();
+}
+
+let prayersFetchInFlight = false;
+async function loadFaithPrayers(force = false) {
+  if ($("#app-shell").hidden) return;
+  const dayKey = faithUkDayKey();
+  if (!force && cachedPrayersData && cachedPrayersData.dayKey === dayKey) {
+    renderFaithPrayers(cachedPrayersData);
+    return;
+  }
+  const lsKey = `${FAITH_CACHE_PREFIX}prayers:quwwat:${dayKey}`;
+  if (!force) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+      if (saved?.prayers?.length >= 5) {
+        renderFaithPrayers(saved);
+        return;
+      }
+    } catch {}
+  }
+
+  if (prayersFetchInFlight) return;
+  prayersFetchInFlight = true;
+  $("#prayers-content").hidden = true;
+  $("#prayers-error-box").hidden = true;
+  $("#prayers-loading").hidden = false;
+  try {
+    const data = await apiFetch("/api/faith/prayers");
+    try { localStorage.setItem(lsKey, JSON.stringify(data)); } catch {}
+    renderFaithPrayers(data);
+  } catch {
+    $("#prayers-loading").hidden = true;
+    $("#prayers-content").hidden = true;
+    $("#prayers-error-box").hidden = false;
+  } finally {
+    prayersFetchInFlight = false;
+  }
+}
+
+/* ------------------------------------------------------------------
    Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
 ------------------------------------------------------------------ */
 
-const NAV_TABS = ["home", "memories", "week", "map"];
+const NAV_TABS = ["home", "memories", "week", "map", "faith"];
 function activePageTab() {
   if (location.hash === "#memories") return "memories";
   if (location.hash === "#week") return "week";
+  if (location.hash === "#faith") return "faith";
   return "home";
 }
 
@@ -4844,17 +6597,22 @@ function showCurrentPage(focus = false) {
   const homeEl = $("#home");
   const memEl = $("#memories");
   const weekEl = $("#week");
+  const faithEl = $("#faith");
   homeEl.hidden = page !== "home";
   memEl.hidden = page !== "memories";
   weekEl.hidden = page !== "week";
+  faithEl.hidden = page !== "faith";
   document.body.classList.toggle("on-home", page === "home");
   updateBottomTabs(mapDialog.open ? "map" : page);
 
   const fab = $("#fab-add");
-  if (fab) fab.setAttribute("aria-label", page === "week" ? "Add to week" : "Add memory");
+  if (fab) {
+    fab.hidden = page === "faith";
+    fab.setAttribute("aria-label", page === "week" ? "Add to week" : "Add memory");
+  }
 
   if (lastPageTab !== null && lastPageTab !== page && !motion.matches) {
-    const incoming = page === "memories" ? memEl : page === "week" ? weekEl : homeEl;
+    const incoming = page === "memories" ? memEl : page === "week" ? weekEl : page === "faith" ? faithEl : homeEl;
     const forward = NAV_TABS.indexOf(page) > NAV_TABS.indexOf(lastPageTab);
     const animClass = forward ? "view-enter-forward" : "view-enter-back";
     incoming.classList.remove("view-enter-forward", "view-enter-back");
@@ -4864,14 +6622,30 @@ function showCurrentPage(focus = false) {
   lastPageTab = page;
 
   if (page !== "week" && weekSelectMode) exitWeekSelectMode();
+  if (page !== "faith") stopFaithAudio();
   if (page === "memories") {
     requestAnimationFrame(() => scrollToYear(activeYear, false));
   } else if (page === "week") {
     renderWeek();
+  } else if (page === "faith") {
+    if (!$("#app-shell").hidden) {
+      renderFaithExplore();
+      loadFaithSaved();
+      setFaithTab(activeFaithTab, false);
+      loadFaithDaily(false);
+      loadDailyHadith();
+      loadDailyDua();
+    }
   }
   if (focus) {
     window.scrollTo(0, 0);
-    const targetHeading = page === "memories" ? "#timeline-title" : page === "week" ? "#week-title" : "#home-title";
+    const targetHeading = page === "memories"
+      ? "#timeline-title"
+      : page === "week"
+        ? "#week-title"
+        : page === "faith"
+          ? "#faith-title"
+          : "#home-title";
     $(targetHeading)?.focus({ preventScroll: true });
   }
   syncClock();
@@ -4947,6 +6721,8 @@ function revealVault(animate = true) {
 }
 
 function lockJournal() {
+  stopFaithAudio();
+  stopGuideAudio();
   try { sessionStorage.removeItem(UNLOCK_STORAGE_KEY); } catch {}
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   const shell = $("#app-shell");
@@ -4986,6 +6762,7 @@ document.addEventListener("visibilitychange", () => {
   if (!$("#app-shell").hidden) {
     if (cloudMode && cloudUser) syncWithCloud(false);
     else if (!cloudMode && state.lockEnabled !== false && !isWithinUnlockGrace()) lockJournal();
+    if (!$("#faith")?.hidden) loadFaithDaily(false);
   }
 });
 window.addEventListener("pagehide", () => {
@@ -5075,10 +6852,167 @@ document.addEventListener("click", (event) => {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("week");
       if (location.hash !== "#week") location.hash = "#week";
+    } else if (target === "faith") {
+      if (mapDialog.open) closeDialog(mapDialog, true);
+      updateBottomTabs("faith");
+      if (location.hash !== "#faith") location.hash = "#faith";
     } else {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("home");
       if (location.hash) location.hash = "";
+    }
+  } else if (button.dataset.faithTab) {
+    setFaithTab(button.dataset.faithTab, false);
+  } else if (button.dataset.ayahStep) {
+    stepFaithAyah(Number(button.dataset.ayahStep));
+  } else if (button.id === "ayah-today-reset") {
+    faithAyahOffset = 0;
+    loadFaithDaily(false, -1);
+  } else if (button.dataset.hadithStep) {
+    stepDailyHadith(Number(button.dataset.hadithStep));
+  } else if (button.id === "hadith-today-reset") {
+    hadithOffset = 0;
+    renderDailyHadith(-1);
+  } else if (button.dataset.savedFilter) {
+    faithSavedFilter = button.dataset.savedFilter;
+    renderFaithSaved();
+  } else if (button.id === "ayah-save-btn") {
+    if (currentFaithAyah) {
+      toggleFaithSaved({
+        key: `ayah:${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`,
+        kind: "ayah",
+        title: `Surah ${currentFaithAyah.surahNameEnglish}`,
+        subtitle: `${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`,
+        arabic: currentFaithAyah.arabic,
+        transliteration: currentFaithAyah.transliteration || "",
+        translation: currentFaithAyah.translation,
+        audioUrl: currentFaithAyah.audioUrl || ""
+      }, button);
+    }
+  } else if (button.id === "dua-daily-save-btn") {
+    const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+    const dua = cachedDuasData?.duas?.[idx];
+    if (dua) {
+      toggleFaithSaved({
+        key: `dua:${dua.id}`,
+        kind: "dua",
+        title: dua.title,
+        subtitle: dua.repeat > 1 ? `${dua.repeat}×` : "Everyday dua",
+        arabic: dua.arabic || "",
+        transliteration: dua.transliteration || "",
+        translation: dua.translation || "",
+        audioUrl: ""
+      }, button);
+    }
+  } else if (button.id === "hadith-save-btn") {
+    const idx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+    const item = orderedCompactHadiths()[idx];
+    if (item) {
+      const num = item.number || (idx + 1);
+      toggleFaithSaved({
+        key: `hadith:${num}`,
+        kind: "hadith",
+        title: `Hadith #${num}`,
+        subtitle: `Hadith #${num}`,
+        arabic: item.arabic || "",
+        transliteration: "",
+        translation: item.english || "",
+        audioUrl: ""
+      }, button);
+    }
+  } else if (button.id === "hadith-arabic-btn") {
+    const ar = $("#hadith-arabic");
+    const card = $("#hadith-card");
+    if (ar && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const next = ar.hidden;
+        ar.hidden = !next;
+        if (next && !motion.matches) {
+          ar.classList.remove("faith-reveal-in");
+          void ar.offsetWidth;
+          ar.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(next));
+      });
+    }
+  } else if (button.id === "hadith-copy-btn") {
+    const idx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+    const item = orderedCompactHadiths()[idx];
+    if (item) {
+      const text = [item.arabic, item.english].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Hadith copied")).catch(() => notify("Could not copy right now"));
+    }
+  } else if (button.id === "hadith-retry-btn") {
+    loadDailyHadith();
+  } else if (button.dataset.duaStep) {
+    stepDailyDua(Number(button.dataset.duaStep));
+  } else if (button.id === "dua-today-reset") {
+    duaDailyOffset = 0;
+    renderDailyDua(-1);
+  } else if (button.id === "dua-daily-translit-btn") {
+    const tr = $("#dua-daily-translit");
+    const card = $("#dua-daily-card");
+    if (tr && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const next = tr.hidden;
+        tr.hidden = !next;
+        if (next && !motion.matches) {
+          tr.classList.remove("faith-reveal-in");
+          void tr.offsetWidth;
+          tr.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(next));
+      });
+    }
+  } else if (button.id === "dua-daily-copy-btn") {
+    const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+    const dua = cachedDuasData?.duas?.[idx];
+    if (dua) {
+      const text = [dua.title, dua.arabic, dua.transliteration, dua.translation].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Dua copied")).catch(() => notify("Could not copy right now"));
+    }
+  } else if (button.id === "dua-daily-all-btn") {
+    openDuasLibrary();
+  } else if (button.id === "dua-daily-retry-btn") {
+    loadDailyDua();
+  } else if (button.id === "prayers-retry-btn") {
+    loadFaithPrayers(true);
+  } else if (button.dataset.openGuide) {
+    openFaithGuide(button.dataset.openGuide);
+  } else if (button.id === "ayah-surah-btn") {
+    if (currentFaithAyah) openSurahReader(currentFaithAyah.surahNumber, currentFaithAyah.ayahNumber, currentFaithAyah.surahNumber === 1);
+  } else if (button.id === "faith-retry-btn") {
+    loadFaithDaily(true);
+  } else if (button.id === "faith-error-explore-btn") {
+    setFaithTab("explore", true);
+  } else if (button.id === "ayah-audio-btn") {
+    toggleFaithAudio();
+  } else if (button.id === "ayah-translit-btn") {
+    const el = $("#ayah-transliteration");
+    const card = $("#ayah-card");
+    if (el && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const nextVisible = el.hidden;
+        el.hidden = !nextVisible;
+        if (nextVisible && !motion.matches) {
+          el.classList.remove("faith-reveal-in");
+          void el.offsetWidth;
+          el.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(nextVisible));
+      });
+    }
+  } else if (button.id === "ayah-copy-btn") {
+    if (currentFaithAyah) {
+      const text = `${currentFaithAyah.arabic}\n\n“${currentFaithAyah.translation}”\n— Surah ${currentFaithAyah.surahNameEnglish} (${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber})`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => notify("Ayah copied")).catch(() => notify("Could not copy right now"));
+      } else {
+        notify("Copy not supported in this browser");
+      }
     }
   } else if (button.dataset.weekFilter) {
     setWeekFilter(button.dataset.weekFilter);
@@ -5293,6 +7227,24 @@ document.addEventListener("click", (event) => {
       renderDraftPhotos();
       notify("Set as cover photo");
     }
+  }
+});
+
+faithGuideDialog?.addEventListener("close", stopGuideAudio);
+attachHorizontalSwipe($("#ayah-card"), stepFaithAyah);
+attachHorizontalSwipe($("#hadith-card"), stepDailyHadith);
+attachHorizontalSwipe($("#dua-daily-card"), stepDailyDua);
+
+$("#faith-tabs")?.addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const order = ["today", "prayers", "explore", "saved"];
+  const cur = order.indexOf(activeFaithTab);
+  if (event.key === "Home") setFaithTab(order[0], true);
+  else if (event.key === "End") setFaithTab(order[order.length - 1], true);
+  else {
+    const next = (cur + (event.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
+    setFaithTab(order[next], true);
   }
 });
 
@@ -6022,6 +7974,8 @@ $("#cloud-logout-btn").addEventListener("click", async () => {
   setBusy(true);
   try {
     if (pendingHeartDelta > 0) await flushHeartTaps(false);
+    stopFaithAudio();
+    clearFaithLocalCache();
     stopBackgroundSync();
     clearSwPhotoCache();
     await apiFetch("/api/auth/logout", { method: "POST" });

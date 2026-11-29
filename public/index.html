@@ -16,13 +16,13 @@
   <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261129b">
+  <link rel="stylesheet" href="styles.css?v=20261129g">
   <title>Our Days</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261129b" defer></script>
+  <script src="app.js?v=20261129g" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -231,6 +231,273 @@
           </div>
         </div>
       </section>
+
+      <section id="faith" class="faith-page" aria-labelledby="faith-title" hidden>
+        <header class="faith-head">
+          <h1 id="faith-title" class="sr-only" tabindex="-1">Faith</h1>
+          <div class="memory-filters faith-tabs" id="faith-tabs" role="tablist" aria-label="Faith sections">
+            <span class="sliding-pill" aria-hidden="true"></span>
+            <button type="button" id="faith-tab-today" role="tab" data-faith-tab="today" aria-controls="faith-today-panel" aria-selected="true" aria-pressed="true">Today</button>
+            <button type="button" id="faith-tab-prayers" role="tab" data-faith-tab="prayers" aria-controls="faith-prayers-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Prayers</button>
+            <button type="button" id="faith-tab-explore" role="tab" data-faith-tab="explore" aria-controls="faith-explore-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Explore</button>
+            <button type="button" id="faith-tab-saved" role="tab" data-faith-tab="saved" aria-controls="faith-saved-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Saved</button>
+          </div>
+        </header>
+
+        <div class="faith-scroll" id="faith-scroll">
+          <div class="faith-inner">
+            <div id="faith-today-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-today">
+              <div id="faith-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s ayah">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic"></div>
+                <div class="skeleton-line is-arabic-sm"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="faith-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <span class="faith-error-icon" data-icon="faith"></span>
+                <h2 class="faith-error-title">Couldn’t load today’s ayah</h2>
+                <p id="faith-error-text" class="faith-error-text">Please check your connection and try again, or spend a few minutes in Explore.</p>
+                <div class="faith-error-actions">
+                  <button type="button" id="faith-retry-btn" class="primary">Try again</button>
+                  <button type="button" id="faith-error-explore-btn" class="subtle">Open Explore</button>
+                </div>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="ayah-card" class="ayah-card swipe-faith-card" aria-labelledby="ayah-reference" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="ayah-theme-badge" class="ayah-theme-badge"></span>
+                      <button type="button" id="ayah-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse ayahs">
+                      <button type="button" class="icon-button faith-pager-btn" data-ayah-step="-1" aria-label="Previous ayah" data-icon="chevron-left"></button>
+                      <span id="ayah-reference" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-ayah-step="1" aria-label="Next ayah" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <p id="ayah-arabic" class="ayah-arabic" dir="rtl" lang="ar"></p>
+
+                  <p id="ayah-transliteration" class="ayah-transliteration" hidden></p>
+
+                  <p id="ayah-translation" class="ayah-translation"></p>
+                  <div class="ayah-credit-row">
+                    <p id="ayah-credit" class="ayah-credit"></p>
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Ayah tools">
+                    <button type="button" id="ayah-audio-btn" class="subtle ayah-tool-btn" hidden>
+                      <span id="ayah-audio-icon" data-icon="play"></span>
+                      <span id="ayah-audio-label">Listen</span>
+                    </button>
+                    <button type="button" id="ayah-translit-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Pronunciation</button>
+                    <button type="button" id="ayah-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="ayah-save-icon" data-icon="bookmark"></span>
+                      <span id="ayah-save-label">Save</span>
+                    </button>
+                    <button type="button" id="ayah-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                  </div>
+
+                  <div class="ayah-footer">
+                    <button type="button" id="ayah-surah-btn" class="primary btn-shine ayah-quran-link">
+                      <span>Read full surah</span>
+                      <span data-icon="arrow-right"></span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Daily Dua Card (Swipeable Deck — Above Hadith) -->
+              <div id="dua-daily-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s dua">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="dua-daily-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <h2 class="faith-error-title">Couldn’t load today’s dua</h2>
+                <button type="button" id="dua-daily-retry-btn" class="subtle">Try again</button>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="dua-daily-card" class="ayah-card faith-sub-card swipe-faith-card" aria-labelledby="dua-daily-title" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="dua-daily-badge" class="ayah-theme-badge">Dua of the day</span>
+                      <button type="button" id="dua-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse duas">
+                      <button type="button" class="icon-button faith-pager-btn" data-dua-step="-1" aria-label="Previous dua" data-icon="chevron-left"></button>
+                      <span id="dua-daily-counter" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-dua-step="1" aria-label="Next dua" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <div class="dua-daily-title-row">
+                    <h2 id="dua-daily-title" class="dua-daily-title"></h2>
+                    <span id="dua-daily-repeat" class="dua-repeat-pill" hidden></span>
+                  </div>
+                  <p id="dua-daily-arabic" class="guide-arabic" dir="rtl" lang="ar"></p>
+                  <p id="dua-daily-translit" class="ayah-transliteration" hidden></p>
+                  <p id="dua-daily-meaning" class="ayah-translation"></p>
+                  <div class="ayah-credit-row">
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Dua tools">
+                    <button type="button" id="dua-daily-translit-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Pronunciation</button>
+                    <button type="button" id="dua-daily-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="dua-daily-save-icon" data-icon="bookmark"></span>
+                      <span id="dua-daily-save-label">Save</span>
+                    </button>
+                    <button type="button" id="dua-daily-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                    <button type="button" id="dua-daily-all-btn" class="subtle ayah-tool-btn">
+                      <span>All duas</span>
+                      <span data-icon="arrow-right"></span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Daily Hadith Card (Swipeable Deck — Compact with Smooth Expand) -->
+              <div id="hadith-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s hadith">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="hadith-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <h2 class="faith-error-title">Couldn’t load today’s hadith</h2>
+                <button type="button" id="hadith-retry-btn" class="subtle">Try again</button>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="hadith-card" class="ayah-card faith-sub-card swipe-faith-card" aria-labelledby="hadith-heading" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="hadith-heading" class="ayah-theme-badge">Hadith of the day</span>
+                      <button type="button" id="hadith-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse hadiths">
+                      <button type="button" class="icon-button faith-pager-btn" data-hadith-step="-1" aria-label="Previous hadith" data-icon="chevron-left"></button>
+                      <span id="hadith-counter" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-hadith-step="1" aria-label="Next hadith" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <p id="hadith-arabic" class="guide-arabic" dir="rtl" lang="ar" hidden></p>
+                  <p id="hadith-text" class="hadith-text"></p>
+                  <div class="ayah-credit-row">
+                    <p id="hadith-ref" class="ayah-credit"></p>
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Hadith tools">
+                    <button type="button" id="hadith-arabic-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Arabic</button>
+                    <button type="button" id="hadith-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="hadith-save-icon" data-icon="bookmark"></span>
+                      <span id="hadith-save-label">Save</span>
+                    </button>
+                    <button type="button" id="hadith-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <div id="faith-prayers-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-prayers" hidden>
+              <div id="prayers-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading Quwwatul Islam prayer times">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic-sm"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+              </div>
+
+              <div id="prayers-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <span class="faith-error-icon" data-icon="faith"></span>
+                <h2 class="faith-error-title">Couldn’t load prayer times</h2>
+                <p class="faith-error-text">Unable to reach today’s Quwwatul Islam Preston timetable right now.</p>
+                <button type="button" id="prayers-retry-btn" class="primary">Try again</button>
+              </div>
+
+              <div id="prayers-content" class="faith-inner" hidden>
+                <article class="ayah-card prayer-hero-card">
+                  <div class="ayah-card-top">
+                    <span class="ayah-theme-badge">Quwwatul Islam · Preston</span>
+                    <span id="prayer-hijri" class="ayah-reference"></span>
+                  </div>
+                  <div class="prayer-next-wrap">
+                    <small id="prayer-next-label" class="prayer-next-label">Next Jama’ah</small>
+                    <strong id="prayer-next-name" class="prayer-next-name">Fajr · 7:15 AM</strong>
+                    <span id="prayer-next-countdown" class="prayer-next-countdown"></span>
+                  </div>
+                </article>
+
+                <section class="prayer-table-card" aria-label="Daily prayer timetable">
+                  <div class="prayer-table-head">
+                    <span>Prayer</span>
+                    <span>Begins</span>
+                    <span>Jama’ah</span>
+                  </div>
+                  <div id="prayer-rows" class="prayer-rows"></div>
+                </section>
+
+                <section class="prayer-jumuah-card" aria-label="Friday Jumu’ah times">
+                  <div class="prayer-jumuah-title">
+                    <strong>Jumu’ah (Friday)</strong>
+                    <small>Quwwatul Islam Masjid, Preston</small>
+                  </div>
+                  <div class="prayer-jumuah-times">
+                    <div>
+                      <small>Khutbah</small>
+                      <strong id="prayer-jumuah-khutbah">12:40 PM</strong>
+                    </div>
+                    <div>
+                      <small>Salah</small>
+                      <strong id="prayer-jumuah-salah">1:00 PM</strong>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            <div id="faith-explore-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-explore" hidden>
+              <p class="faith-explore-intro">Read, listen, and practise right here at our own pace.</p>
+              <div id="faith-explore-grid" class="faith-explore-grid"></div>
+            </div>
+
+            <div id="faith-saved-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-saved" hidden>
+              <div class="saved-filter-bar" role="group" aria-label="Filter saved items">
+                <button type="button" class="chip" data-saved-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="chip" data-saved-filter="ayah" aria-pressed="false">Ayahs</button>
+                <button type="button" class="chip" data-saved-filter="dua" aria-pressed="false">Duas</button>
+                <button type="button" class="chip" data-saved-filter="hadith" aria-pressed="false">Hadiths</button>
+              </div>
+              <div id="faith-saved-list" class="faith-inner"></div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <nav class="floating-tabbar" id="floating-tabbar" aria-label="Primary navigation">
@@ -240,6 +507,7 @@
         <button type="button" class="tab-item" data-nav="memories" aria-pressed="false"><span data-icon="layers"></span><span>Timeline</span></button>
         <button type="button" class="tab-item" data-nav="week" aria-pressed="false"><span data-icon="calendar"></span><span>Week</span></button>
         <button type="button" class="tab-item" data-nav="map" aria-pressed="false"><span data-icon="pin"></span><span>Places</span></button>
+        <button type="button" class="tab-item" data-nav="faith" aria-pressed="false"><span data-icon="faith"></span><span>Faith</span></button>
       </div>
       <button class="primary fab-add btn-shine" id="fab-add" type="button" data-action="add" aria-label="Add">
         <span data-icon="plus"></span>
@@ -681,6 +949,20 @@
       <div class="trash-body">
         <div id="trash-list" class="place-list"></div>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="faith-guide-dialog" class="sheet faith-guide-sheet" tabindex="-1" aria-labelledby="faith-guide-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="faith-guide-heading">Faith</h2>
+          <p id="faith-guide-subtitle" class="sheet-subtitle"></p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close guide" data-icon="close"></button>
+      </header>
+      <div id="faith-guide-body" class="faith-guide-body"></div>
     </div>
   </dialog>
 

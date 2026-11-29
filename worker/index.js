@@ -1492,6 +1492,418 @@ async function handleApi(request, env, url, ctx) {
     return json({ ok: true, id, partnerNote: text ? { author, text } : null, updatedAt: now });
   }
 
+  // GET /api/faith/daily?surah=2&ayah=286 (authenticated IndoPak + English + Translit + Audio via D1 cache)
+  if (method === "GET" && path === "/api/faith/daily") {
+    const surah = Number(url.searchParams.get("surah"));
+    const ayah = Number(url.searchParams.get("ayah"));
+    if (!Number.isInteger(surah) || surah < 1 || surah > 114 || !Number.isInteger(ayah) || ayah < 1 || ayah > 286) {
+      throw new ResponseError(400, "Invalid surah or ayah reference");
+    }
+    const dayKey = ukDayKey();
+    const cacheKey = `indopak:${dayKey}:${surah}:${ayah}`;
+
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        const parsed = JSON.parse(cached.payload_json);
+        return json({ ...parsed, dayKey, cached: true });
+      }
+    } catch {
+      // faith_daily_cache table may not be migrated yet; proceed to live fetch
+    }
+
+    const upstreamUrl = `https://api.alquran.cloud/v1/ayah/${surah}:${ayah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`;
+    const indoPakUrl = `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}/${ayah}.json`;
+    let upstreamRes;
+    let indoPakRes = null;
+    try {
+      [upstreamRes, indoPakRes] = await Promise.all([
+        fetch(upstreamUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }),
+        fetch(indoPakUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6000) }).catch(() => null)
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+    if (!upstreamRes.ok) {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const indoPakJson = indoPakRes?.ok ? await indoPakRes.json().catch(() => null) : null;
+    const editions = Array.isArray(upstreamJson?.data) ? upstreamJson.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    const arabicText = indoPakJson?.text || arabicEd?.text || "";
+    if (!arabicText || !englishEd?.text) {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+
+    const payload = {
+      surahNumber: Number(arabicEd?.surah?.number) || surah,
+      ayahNumber: Number(arabicEd?.numberInSurah) || ayah,
+      surahNameArabic: arabicEd?.surah?.name || "",
+      surahNameEnglish: arabicEd?.surah?.englishName || englishEd.surah?.englishName || `Surah ${surah}`,
+      surahNameMeaning: arabicEd?.surah?.englishNameTranslation || "",
+      arabic: arabicText,
+      translation: englishEd.text,
+      transliteration: translitEd?.text || "",
+      audioUrl: audioEd?.audio || "",
+      dayKey
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, dayKey, surah, ayah, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {
+      // Non-fatal if migration hasn't run yet
+    }
+
+    return json({ ...payload, dayKey, cached: false });
+  }
+
+  // GET /api/faith/surah?surah=1 (authenticated full-surah IndoPak + English + Translit + Audio, D1 cached)
+  if (method === "GET" && path === "/api/faith/surah") {
+    const surah = Number(url.searchParams.get("surah"));
+    if (!Number.isInteger(surah) || surah < 1 || surah > 114) {
+      throw new ResponseError(400, "Invalid surah number");
+    }
+    const cacheKey = `surah:indopak:${surah}`;
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let upstreamRes;
+    let indoPakRes = null;
+    try {
+      [upstreamRes, indoPakRes] = await Promise.all([
+        fetch(
+          `https://api.alquran.cloud/v1/surah/${surah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) }
+        ),
+        fetch(
+          `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}.json`,
+          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }
+        ).catch(() => null)
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load this surah right now.");
+    }
+    if (!upstreamRes.ok) throw new ResponseError(502, "Could not load this surah right now.");
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const indoPakJson = indoPakRes?.ok ? await indoPakRes.json().catch(() => null) : null;
+    const editions = Array.isArray(upstreamJson?.data) ? upstreamJson.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    if (!arabicEd?.ayahs?.length || !englishEd?.ayahs?.length) {
+      throw new ResponseError(502, "Could not load this surah right now.");
+    }
+
+    const indoByVerse = new Map();
+    for (const v of indoPakJson?.chapter ?? []) {
+      if (v?.verse && v?.text) indoByVerse.set(Number(v.verse), String(v.text));
+    }
+
+    const ayahs = arabicEd.ayahs.map((a, i) => {
+      const num = Number(a.numberInSurah) || (i + 1);
+      return {
+        numberInSurah: num,
+        arabic: indoByVerse.get(num) || a.text || "",
+        translation: englishEd.ayahs[i]?.text || "",
+        transliteration: translitEd?.ayahs?.[i]?.text || "",
+        audioUrl: audioEd?.ayahs?.[i]?.audio || ""
+      };
+    });
+    const payload = {
+      surahNumber: Number(arabicEd.number) || surah,
+      surahNameArabic: arabicEd.name || "",
+      surahNameEnglish: arabicEd.englishName || `Surah ${surah}`,
+      surahNameMeaning: arabicEd.englishNameTranslation || "",
+      ayahCount: ayahs.length,
+      ayahs
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, ?, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", surah, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/duas (authenticated categorized duas proxy + D1 cache)
+  if (method === "GET" && path === "/api/faith/duas") {
+    const cacheKey = "duas:all";
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch("https://ummahapi.com/api/duas", {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new ResponseError(502, "Could not load duas right now.");
+    }
+    if (!upstreamRes.ok) throw new ResponseError(502, "Could not load duas right now.");
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const rawData = upstreamJson?.data;
+    if (!Array.isArray(rawData?.duas)) throw new ResponseError(502, "Could not load duas right now.");
+
+    const payload = {
+      categories: (rawData.categories ?? []).map((c) => ({
+        id: String(c.id || ""),
+        name: String(c.name || ""),
+        count: Number(c.count) || 0
+      })),
+      duas: rawData.duas.map((d) => ({
+        id: d.id,
+        category: String(d.category || ""),
+        title: String(d.title || ""),
+        arabic: String(d.arabic || ""),
+        transliteration: String(d.transliteration || ""),
+        translation: String(d.translation || ""),
+        repeat: Number(d.repeat) || 1
+      }))
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/hadiths (authenticated authentic 40 Nawawi hadiths — Arabic + English, cached in D1)
+  if (method === "GET" && path === "/api/faith/hadiths") {
+    const cacheKey = "hadiths:nawawi";
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let enRes;
+    let arRes;
+    try {
+      [enRes, arRes] = await Promise.all([
+        fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-nawawi.min.json", {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(9000)
+        }),
+        fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-nawawi.min.json", {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(9000)
+        })
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load hadiths right now.");
+    }
+    if (!enRes.ok) throw new ResponseError(502, "Could not load hadiths right now.");
+    const enJson = await enRes.json().catch(() => null);
+    const arJson = arRes?.ok ? await arRes.json().catch(() => null) : null;
+    const enList = Array.isArray(enJson?.hadiths) ? enJson.hadiths : [];
+    if (!enList.length) throw new ResponseError(502, "Could not load hadiths right now.");
+
+    const cleanHadithText = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arByNum = new Map();
+    for (const h of arJson?.hadiths ?? []) {
+      if (h?.hadithnumber && h?.text) arByNum.set(Number(h.hadithnumber), cleanHadithText(h.text));
+    }
+    const hadiths = enList
+      .filter((h) => h?.text && cleanHadithText(h.text).length > 12)
+      .map((h) => ({
+        number: Number(h.hadithnumber) || 0,
+        english: cleanHadithText(h.text),
+        arabic: arByNum.get(Number(h.hadithnumber)) || ""
+      }));
+
+    const payload = { total: hadiths.length, hadiths };
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/prayers (authenticated live Quwwatul Islam Masjid Preston timetable, cached per UK day)
+  if (method === "GET" && path === "/api/faith/prayers") {
+    const dayKey = ukDayKey();
+    const cacheKey = `prayers:quwwat:${dayKey}`;
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), dayKey, cached: true });
+      }
+    } catch {}
+
+    let htmlRes;
+    try {
+      htmlRes = await fetch("https://www.quwwat.org.uk/masjid/prayer-times", {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; OurDays/1.0)",
+          Accept: "text/html"
+        },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new ResponseError(502, "Could not load prayer times right now.");
+    }
+    if (!htmlRes.ok) throw new ResponseError(502, "Could not load prayer times right now.");
+    const html = await htmlRes.text();
+
+    // Parse Next.js embedded initialRows JSON cleanly (supports both escaped & unescaped payloads)
+    const parseEscaped = (raw) => raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    let rows = [];
+    const rowsEsc = html.match(/\\"initialRows\\":(\[[^\]]+\])/);
+    const rowsPlain = !rowsEsc ? html.match(/"initialRows":(\[[^\]]+\])/) : null;
+    try {
+      const rawArr = rowsEsc ? parseEscaped(rowsEsc[1]) : rowsPlain?.[1];
+      if (rawArr) rows = JSON.parse(rawArr);
+    } catch {}
+
+    if (!Array.isArray(rows) || rows.length < 5) {
+      throw new ResponseError(502, "Could not read today’s prayer timetable.");
+    }
+
+    const sunriseMatch = html.match(/\\"initialSunrise\\":\\"([^"\\]+)\\"/) || html.match(/"initialSunrise":"([^"]+)"/);
+    const hijriMatch = html.match(/\\"hijri\\":\\"([^"\\]+)\\"/) || html.match(/"hijri":"([^"]+)"/);
+    const khutbahMatch = html.match(/Khutbah<\/dt><dd[^>]*>([^<]+)<\/dd>/i);
+    const salahMatch = html.match(/Salah<\/dt><dd[^>]*>([^<]+)<\/dd>/i);
+
+    const payload = {
+      masjid: "Quwwatul Islam Masjid",
+      city: "Preston",
+      dayKey,
+      hijri: hijriMatch?.[1] || "",
+      sunrise: sunriseMatch?.[1] || "",
+      jumuah: {
+        khutbah: khutbahMatch?.[1]?.trim() || "12:40 PM",
+        salah: salahMatch?.[1]?.trim() || "1:00 PM"
+      },
+      prayers: rows.map((r) => ({
+        name: String(r.english || ""),
+        arabic: String(r.arabic || ""),
+        begins: String(r.azan || ""),
+        jamaah: String(r.jamaat || "")
+      }))
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, dayKey, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/saved (private per-user saved ayahs, duas & hadiths)
+  if (method === "GET" && path === "/api/faith/saved") {
+    try {
+      const res = await env.DB.prepare(
+        `SELECT item_key, kind, title, subtitle, arabic, transliteration, translation, audio_url, meta_json, created_at
+         FROM faith_saved WHERE user_id = ? ORDER BY created_at DESC LIMIT 200`
+      ).bind(user.id).all();
+      const items = (res.results ?? []).map((r) => ({
+        key: r.item_key,
+        kind: r.kind,
+        title: r.title,
+        subtitle: r.subtitle || "",
+        arabic: r.arabic || "",
+        transliteration: r.transliteration || "",
+        translation: r.translation || "",
+        audioUrl: r.audio_url || "",
+        meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })(),
+        createdAt: r.created_at
+      }));
+      return json({ items });
+    } catch {
+      return json({ items: [] });
+    }
+  }
+
+  // POST /api/faith/saved (save a bookmark privately for current user)
+  if (method === "POST" && path === "/api/faith/saved") {
+    const body = await readJsonBody(request);
+    const key = String(body.key || "").trim().slice(0, 80);
+    const kind = ["ayah", "dua", "hadith"].includes(body.kind) ? body.kind : null;
+    const title = String(body.title || "").trim().slice(0, 140);
+    if (!key || !kind || !title) throw new ResponseError(400, "Invalid saved item");
+    const now = new Date().toISOString();
+    const metaJson = JSON.stringify(body.meta && typeof body.meta === "object" ? body.meta : {}).slice(0, 1000);
+    await env.DB.prepare(
+      `INSERT INTO faith_saved (user_id, item_key, kind, title, subtitle, arabic, transliteration, translation, audio_url, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, item_key) DO UPDATE SET
+         title = excluded.title,
+         subtitle = excluded.subtitle,
+         arabic = excluded.arabic,
+         transliteration = excluded.transliteration,
+         translation = excluded.translation,
+         audio_url = excluded.audio_url,
+         meta_json = excluded.meta_json`
+    ).bind(
+      user.id,
+      key,
+      kind,
+      title,
+      String(body.subtitle || "").slice(0, 160),
+      String(body.arabic || "").slice(0, 4000),
+      String(body.transliteration || "").slice(0, 3000),
+      String(body.translation || "").slice(0, 4000),
+      String(body.audioUrl || "").slice(0, 300),
+      metaJson,
+      now
+    ).run();
+    return json({ ok: true, key, createdAt: now }, 201);
+  }
+
+  // DELETE /api/faith/saved/:key (remove a private saved bookmark for current user)
+  const savedMatch = path.match(/^\/api\/faith\/saved\/([^/]{1,120})$/);
+  if (savedMatch && method === "DELETE") {
+    const key = decodeURIComponent(savedMatch[1]);
+    await env.DB.prepare("DELETE FROM faith_saved WHERE user_id = ? AND item_key = ?").bind(user.id, key).run();
+    return json({ ok: true, key });
+  }
+
   // PUT /api/settings (Sajid-only; anniversary date is permanent in code)
   if (method === "PUT" && path === "/api/settings") {
     if (user.id !== "sajid") throw new ResponseError(403, "Vault settings are managed by Sajid");
@@ -1589,9 +2001,13 @@ async function runDailyHousekeeping(env) {
   const nowIso = new Date().toISOString();
   const cutoff30d = new Date(Date.now() - 30 * 86_400_000).toISOString();
 
-  // 1. Clean expired sessions & auth challenges
+  // 1. Clean expired sessions, auth challenges & old daily ayah cache
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso).run();
   await env.DB.prepare("DELETE FROM auth_challenges WHERE expires_at < ?").bind(nowIso).run();
+  try {
+    const cutoff14d = shiftDayKey(ukDayKey(), -14);
+    await env.DB.prepare("DELETE FROM faith_daily_cache WHERE day_key < ?").bind(cutoff14d).run();
+  } catch {}
 
   // 2. Permanently purge soft-deleted memories older than 30 days
   await env.DB.prepare(
