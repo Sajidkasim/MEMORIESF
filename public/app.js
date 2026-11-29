@@ -57,6 +57,8 @@ const searchDialog = $("#search-dialog");
 const mapDialog = $("#map-dialog");
 const scheduleDialog = $("#schedule-dialog");
 const templatesDialog = $("#templates-dialog");
+const heartsDialog = $("#hearts-dialog");
+const trashDialog = $("#trash-dialog");
 const form = $("#memory-form");
 const scheduleForm = $("#schedule-form");
 
@@ -127,7 +129,8 @@ function initialState() {
     scheduleBlocks: [],
     scheduleTemplates: [],
     hearts: { sajid: 0, flaka: 0 },
-    heartsDay: nowDate()
+    heartsDay: nowDate(),
+    heartStats: null
   };
 }
 
@@ -136,6 +139,8 @@ let database = null;
 let selectedMemory = null;
 let editingId = null;
 let draftPhotos = [];
+let draftCaptions = {};
+let selectedPhotoIndex = 0;
 let pendingCoverPhoto = undefined;
 let dateDrafts = new Map();
 let activePrecision = "day";
@@ -160,6 +165,12 @@ let cloudPasskeyCount = 0;
 let cloudHasPasskeys = false;
 let lastSyncedAt = null;
 let syncInFlight = false;
+let backgroundSyncTimer = 0;
+let swRegistration = null;
+let pushPublicKey = "";
+let pushConfigured = false;
+let pushSubscribed = false;
+let pendingPushMemoryId = null;
 let selectedWho = "sajid";
 try { selectedWho = localStorage.getItem("memories-sf-who") || "sajid"; } catch {}
 
@@ -948,6 +959,23 @@ function renderHeartScore(bumpingOwner = null) {
   sSide?.classList.toggle("is-leading", sCount > fCount);
   fSide?.classList.toggle("is-leading", fCount > sCount);
 
+  const streakPill = $("#heart-streak-pill");
+  if (streakPill) {
+    const stats = state.heartStats;
+    const sWins = Number(stats?.sajidWins) || 0;
+    const fWins = Number(stats?.flakaWins) || 0;
+    const streak = Number(stats?.streakDays) || 0;
+    const parts = [];
+    if (streak >= 2) parts.push(`${streak}-day streak`);
+    if (sWins + fWins > 0) parts.push(`Days won · S ${sWins} – ${fWins} F`);
+    if (parts.length) {
+      streakPill.textContent = parts.join(" · ");
+      streakPill.hidden = false;
+    } else {
+      streakPill.hidden = true;
+    }
+  }
+
   if (bumpingOwner && !motion.matches) {
     const targetSide = bumpingOwner === "flaka" ? fSide : sSide;
     if (targetSide) {
@@ -1007,6 +1035,7 @@ async function flushHeartTaps(useKeepalive = false) {
         return {
           ...latest,
           heartsDay: serverDay,
+          heartStats: res.heartStats ?? latest.heartStats,
           hearts: sameDay
             ? {
                 sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
@@ -1019,6 +1048,7 @@ async function flushHeartTaps(useKeepalive = false) {
         };
       });
       renderHeartScore();
+      if (heartsDialog?.open) renderHeartHistory();
     }
   } catch {
     pendingHeartDelta += delta;
@@ -1079,6 +1109,114 @@ function refreshEntranceBackdrop() {
   $("#entrance-since").textContent = String(anniversaryStartYear());
 }
 
+function renderHeartHistory() {
+  const grid = $("#hearts-summary-grid");
+  const list = $("#hearts-history-list");
+  if (!grid || !list) return;
+  const stats = state.heartStats;
+  const today = state.heartsDay || nowDate();
+  const sToday = Number(state.hearts?.sajid) || 0;
+  const fToday = Number(state.hearts?.flaka) || 0;
+  const sWins = Number(stats?.sajidWins) || 0;
+  const fWins = Number(stats?.flakaWins) || 0;
+  const streak = Number(stats?.streakDays) || ((sToday + fToday > 0) ? 1 : 0);
+
+  grid.replaceChildren();
+  const cards = [
+    ["is-sajid", String(sWins), "Sajid days won"],
+    ["is-streak", `${streak}d`, "Active streak"],
+    ["is-flaka", String(fWins), "Flaka days won"]
+  ];
+  for (const [cls, val, label] of cards) {
+    const card = element("div", `hearts-stat-card ${cls}`);
+    card.append(element("strong", "", val), element("small", "", label));
+    grid.append(card);
+  }
+
+  const recentDays = Array.isArray(stats?.recentDays) && stats.recentDays.length
+    ? stats.recentDays
+    : [{ day: today, sajid: sToday, flaka: fToday }];
+
+  list.replaceChildren();
+  for (const row of recentDays) {
+    const isToday = row.day === today;
+    const s = isToday ? Math.max(Number(row.sajid) || 0, sToday) : (Number(row.sajid) || 0);
+    const f = isToday ? Math.max(Number(row.flaka) || 0, fToday) : (Number(row.flaka) || 0);
+    const item = element("div", `hearts-day-row${isToday ? " is-today" : ""}`);
+    const labelWrap = element("span", "hearts-day-label");
+    const [, mm, dd] = String(row.day || "").split("-").map(Number);
+    const prettyDay = mm && dd ? `${dd} ${SHORT_MONTHS[mm - 1]}` : String(row.day);
+    labelWrap.append(document.createTextNode(prettyDay));
+    if (isToday) labelWrap.append(element("span", "today-pill", "Today"));
+
+    const counts = element("span", "hearts-day-counts");
+    counts.append(
+      element("span", `is-sajid${s > f ? " is-winner" : ""}`, `S ${s.toLocaleString("en-GB")}`),
+      element("span", `is-flaka${f > s ? " is-winner" : ""}`, `F ${f.toLocaleString("en-GB")}`)
+    );
+    item.append(labelWrap, counts);
+    list.append(item);
+  }
+}
+
+function openHeartHistory() {
+  renderHeartHistory();
+  openDialog(heartsDialog);
+}
+
+function refreshThrowbackPill() {
+  const pill = $("#home-throwback");
+  if (!pill) return;
+  const now = new Date();
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth() + 1;
+  const curDay = now.getDate();
+  const curDoy = Math.round((new Date(curYear, curMonth - 1, curDay) - new Date(curYear, 0, 1)) / dayMs);
+
+  let best = null;
+  let bestScore = Infinity;
+  let bestExact = false;
+
+  for (const m of state.memories) {
+    if (m.sample) continue;
+    const [y, mo, d] = dateParts(m.date);
+    if (!y || y >= curYear) continue;
+    if (m.date.mode === "day" && mo && d) {
+      const mDoy = Math.round((new Date(curYear, mo - 1, d) - new Date(curYear, 0, 1)) / dayMs);
+      let diff = Math.abs(mDoy - curDoy);
+      if (diff > 182) diff = 365 - diff;
+      if (diff <= 10 && diff < bestScore) {
+        best = m;
+        bestScore = diff;
+        bestExact = diff === 0;
+      }
+    } else if (m.date.mode === "month" && mo === curMonth) {
+      if (12 < bestScore) {
+        best = m;
+        bestScore = 12;
+        bestExact = false;
+      }
+    }
+  }
+
+  if (!best) {
+    pill.hidden = true;
+    delete pill.dataset.readMemory;
+    return;
+  }
+  const yearsAgo = curYear - dateParts(best.date)[0];
+  const whenText = bestExact
+    ? `On this day · ${yearsAgo} ${yearsAgo === 1 ? "yr" : "yrs"} ago`
+    : `${yearsAgo} ${yearsAgo === 1 ? "yr" : "yrs"} ago`;
+  pill.replaceChildren(
+    element("span", "home-throwback-spark", "✦"),
+    element("span", "home-throwback-when", whenText),
+    element("span", "home-throwback-title", best.title)
+  );
+  pill.dataset.readMemory = best.id;
+  pill.hidden = false;
+}
+
 function refreshHome() {
   const [year, month, day] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
   clockStart = new Date(year, month - 1, day);
@@ -1092,6 +1230,7 @@ function refreshHome() {
   refreshTogetherPhotos();
   updateClock();
   renderHeartScore();
+  refreshThrowbackPill();
   refreshAnniversaryBanner();
 }
 
@@ -1696,9 +1835,11 @@ function renderSearchResults() {
       if (searchChip === "letter" && memoryKind(memory) !== "letter") return false;
       if (!query) return true;
       const placeName = placeFor(memory)?.name ?? "";
+      const captionText = Object.values(memory.captions || {}).join(" ");
       const haystack = [
         memory.title,
         memory.story,
+        captionText,
         memory.partnerNote?.text ?? "",
         memory.author,
         dateLabel(memory.date),
@@ -1742,8 +1883,8 @@ function openSearch(initialChip = "all") {
    New Memories Notifications (Topbar Bell + Activity Sheet)
 ------------------------------------------------------------------ */
 
-const NOTIFICATIONS_PAUSED = true;
-const ACTIVITY_BASELINE_MS = Date.parse("2026-11-28T23:05:00Z");
+const NOTIFICATIONS_PAUSED = false;
+const ACTIVITY_BASELINE_MS = Date.parse("2026-11-29T12:05:00Z");
 let activityFilter = "all";
 let activitySessionCutoff = 0;
 
@@ -1996,6 +2137,10 @@ function renderGallery(media, memory, photos) {
   });
   media.append(track);
 
+  const captionEl = element("p", "gallery-caption");
+  captionEl.hidden = true;
+  media.append(captionEl);
+
   const controls = element("div", "gallery-controls");
   const previous = withIcon(element("button", "icon-button"), "chevron-left");
   const next = withIcon(element("button", "icon-button"), "chevron-right");
@@ -2024,6 +2169,9 @@ function renderGallery(media, memory, photos) {
     previous.disabled = index === 0;
     next.disabled = index === photos.length - 1;
     thumbnails.forEach((thumbnail, number) => thumbnail.setAttribute("aria-current", String(index === number)));
+    const cap = String(memory.captions?.[photos[index]] || "").trim();
+    captionEl.textContent = cap;
+    captionEl.hidden = !cap;
   }
 
   function goTo(index, animate = true) {
@@ -2216,21 +2364,50 @@ function renderEditorFormat() {
   renderDraftPhotos();
 }
 
+function syncSelectedPhotoCaptionUI() {
+  const bar = $("#photo-caption-bar");
+  const label = $("#photo-caption-label");
+  const input = $("#photo-caption-input");
+  const coverBtn = $("#make-cover-photo-btn");
+  if (!bar || !input) return;
+  if (!draftPhotos.length) {
+    bar.hidden = true;
+    input.value = "";
+    return;
+  }
+  selectedPhotoIndex = Math.max(0, Math.min(draftPhotos.length - 1, selectedPhotoIndex));
+  const ref = draftPhotos[selectedPhotoIndex];
+  bar.hidden = false;
+  if (label) {
+    label.textContent = selectedPhotoIndex === 0
+      ? (draftPhotos.length > 1 ? "Cover photo caption" : "Photo caption")
+      : `Photo ${selectedPhotoIndex + 1} caption`;
+  }
+  if (coverBtn) coverBtn.hidden = selectedPhotoIndex === 0 || draftPhotos.length < 2;
+  if (document.activeElement !== input) {
+    input.value = draftCaptions[ref] || "";
+  }
+}
+
 function renderDraftPhotos() {
   const container = $("#photo-list");
   container.replaceChildren();
+  if (selectedPhotoIndex >= draftPhotos.length) {
+    selectedPhotoIndex = Math.max(0, draftPhotos.length - 1);
+  }
   draftPhotos.forEach((ref, index) => {
-    const thumb = element("div", index === 0 ? "photo-thumb is-cover" : "photo-thumb");
+    const classes = ["photo-thumb"];
+    if (index === 0) classes.push("is-cover");
+    if (index === selectedPhotoIndex) classes.push("is-selected");
+    const thumb = element("div", classes.join(" "));
     const selectBtn = element("button", "photo-thumb-btn");
     selectBtn.type = "button";
-    selectBtn.setAttribute("aria-label", index === 0 ? "Cover photo" : `Set photo ${index + 1} as cover`);
+    selectBtn.setAttribute("aria-label", index === 0 ? "Select cover photo" : `Select photo ${index + 1}`);
     selectBtn.append(displayImage(ref, "", "eager", true));
     selectBtn.addEventListener("click", () => {
-      if (photoTask || busy || index === 0) return;
-      const [picked] = draftPhotos.splice(index, 1);
-      draftPhotos.unshift(picked);
+      if (photoTask || busy) return;
+      selectedPhotoIndex = index;
       renderDraftPhotos();
-      notify("Set as cover photo");
     });
 
     const remove = withIcon(element("button", "photo-remove"), "close");
@@ -2238,7 +2415,11 @@ function renderDraftPhotos() {
     remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
     remove.addEventListener("click", () => {
       if (photoTask || busy) return;
-      draftPhotos.splice(index, 1);
+      const [removed] = draftPhotos.splice(index, 1);
+      if (removed && !draftPhotos.includes(removed)) delete draftCaptions[removed];
+      if (selectedPhotoIndex >= draftPhotos.length) {
+        selectedPhotoIndex = Math.max(0, draftPhotos.length - 1);
+      }
       renderDraftPhotos();
     });
 
@@ -2250,12 +2431,15 @@ function renderDraftPhotos() {
   });
   $("#photo-cover-hint").hidden = draftPhotos.length < 2;
   $("#photos").parentElement.hidden = draftPhotos.length >= MAX_PHOTOS;
+  syncSelectedPhotoCaptionUI();
 }
 
 function openEditor(memory = null, prefillYear = null) {
   editingId = memory?.id ?? null;
   letterDraft = memory ? memoryKind(memory) === "letter" : false;
   draftPhotos = memory ? [...memoryPhotos(memory)] : [];
+  draftCaptions = memory?.captions ? { ...memory.captions } : {};
+  selectedPhotoIndex = 0;
   detectedExifDate = null;
   $("#exif-suggestion").hidden = true;
   form.reset();
@@ -2935,6 +3119,7 @@ function openSettings() {
   pendingCoverPhoto = undefined;
   $("#settings-error").textContent = "";
   refreshCloudSettingsUI();
+  refreshPushUI();
   if (isVaultAdmin()) renderCoverPreview(state.coverPhoto);
   openDialog(settings);
 }
@@ -3320,17 +3505,20 @@ function refreshCloudSettingsUI() {
   const box = $("#cloud-account-box");
   const logoutBtn = $("#cloud-logout-btn");
   const lockBtn = $("#lock-vault-btn");
+  const trashBtn = $("#open-trash-btn");
   const note = $("#storage-mode-note");
   if (!cloudMode || !cloudUser) {
     box.hidden = true;
     logoutBtn.hidden = true;
     lockBtn.hidden = false;
+    if (trashBtn) trashBtn.hidden = true;
     if (note) note.textContent = "Local vault · stored privately in this browser";
     return;
   }
   box.hidden = false;
   logoutBtn.hidden = false;
   lockBtn.hidden = true;
+  if (trashBtn) trashBtn.hidden = false;
   if (note) note.textContent = `Private cloud vault · ${cloudUser.displayName}`;
   $("#cloud-user-label").textContent = `Signed in as ${cloudUser.displayName}`;
   $("#cloud-sync-status").textContent = lastSyncedAt
@@ -3345,13 +3533,285 @@ function refreshCloudSettingsUI() {
   }
 }
 
+/* ------------------------------------------------------------------
+   Service Worker (Offline PWA), iPhone Web Push & Recently Deleted
+------------------------------------------------------------------ */
+
+function isStandaloneDisplay() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function clearSwPhotoCache() {
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_PHOTO_CACHE" });
+    swRegistration?.active?.postMessage({ type: "CLEAR_PHOTO_CACHE" });
+  } catch {}
+}
+
+async function handlePushTarget(memoryId) {
+  if (!memoryId) return;
+  if ($("#app-shell").hidden) {
+    pendingPushMemoryId = memoryId;
+    return;
+  }
+  if (cloudMode && cloudUser) await syncWithCloud(false);
+  const target = state.memories.find((m) => m.id === memoryId);
+  if (target) {
+    hasUserNavigatedYear = true;
+    if (location.hash !== "#memories") location.hash = "#memories";
+    scrollToYear(dateParts(target.date)[0], false);
+    openMemory(target.id);
+  }
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    swRegistration = reg;
+    if (settings?.open && cloudMode && cloudUser) refreshPushUI();
+  }).catch(() => {});
+
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "OPEN_PUSH_TARGET") {
+      handlePushTarget(event.data.memoryId || null);
+    }
+  });
+}
+
+async function refreshPushUI() {
+  const toggleBtn = $("#push-toggle-btn");
+  const toggleLabel = $("#push-toggle-label");
+  const testBtn = $("#push-test-btn");
+  const helpNote = $("#push-help-note");
+  if (!toggleBtn || !toggleLabel || !testBtn || !helpNote) return;
+
+  if (!cloudMode || !cloudUser) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (isIOSDevice && !isStandaloneDisplay()) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Add Our Days to your iPhone Home Screen (Share → Add to Home Screen) to turn on iPhone notifications.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Push notifications aren’t supported in this browser.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  try {
+    if (!pushConfigured) {
+      const cfg = await apiFetch("/api/push/config");
+      pushConfigured = Boolean(cfg.configured && cfg.publicKey);
+      pushPublicKey = cfg.publicKey || "";
+    }
+  } catch {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (!pushConfigured || !pushPublicKey) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (Notification.permission === "denied") {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Notifications are blocked for Our Days. Enable them in iPhone Settings → Notifications → Our Days.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  helpNote.hidden = true;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    swRegistration = reg;
+    const sub = await reg.pushManager.getSubscription();
+    pushSubscribed = Boolean(sub);
+    toggleBtn.hidden = false;
+    toggleBtn.classList.toggle("is-enabled", pushSubscribed);
+    toggleLabel.textContent = pushSubscribed ? "iPhone notifications on" : "Enable iPhone notifications";
+    testBtn.hidden = !pushSubscribed;
+  } catch {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+  }
+}
+
+async function togglePushNotifications() {
+  if (busy || !cloudMode || !cloudUser || !pushPublicKey) return;
+  $("#settings-error").textContent = "";
+  setBusy(true);
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    swRegistration = reg;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      const endpoint = existing.endpoint;
+      await existing.unsubscribe().catch(() => {});
+      await apiFetch("/api/push/unsubscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint })
+      }).catch(() => {});
+      pushSubscribed = false;
+      notify("iPhone notifications turned off");
+    } else {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        await refreshPushUI();
+        notify("Notification permission was not granted");
+        return;
+      }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytesClient(pushPublicKey)
+      });
+      const json = sub.toJSON();
+      await apiFetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: json.keys,
+          deviceLabel: navigator.platform || "iPhone"
+        })
+      });
+      pushSubscribed = true;
+      notify("iPhone notifications enabled!");
+    }
+    await refreshPushUI();
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not update iPhone notifications.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function sendTestPush() {
+  if (busy || !cloudMode || !cloudUser) return;
+  setBusy(true);
+  $("#settings-error").textContent = "";
+  try {
+    const res = await apiFetch("/api/push/test", { method: "POST" });
+    notify(res.sent > 0 ? "Test notification sent" : "No active device subscription found");
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not send test notification.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function renderTrashList() {
+  const list = $("#trash-list");
+  if (!list) return;
+  list.replaceChildren(element("p", "settings-note", "Loading recently deleted memories…"));
+  try {
+    const res = await apiFetch("/api/memories/trash");
+    const items = res.memories ?? [];
+    list.replaceChildren();
+    if (!items.length) {
+      list.append(element("p", "settings-note", "Nothing in Recently Deleted."));
+      return;
+    }
+    for (const item of items) {
+      const row = element("div", "trash-row");
+      const info = element("div", "trash-row-info");
+      const daysText = item.daysLeft === 1 ? "1 day left" : `${item.daysLeft} days left`;
+      info.append(
+        element("strong", "", item.title),
+        element("small", "", [dateLabel(item.date), item.author, daysText].filter(Boolean).join(" · "))
+      );
+      const btn = element("button", "subtle trash-restore-btn", "Restore");
+      btn.type = "button";
+      btn.dataset.restoreMemory = item.id;
+      row.append(info, btn);
+      list.append(row);
+    }
+  } catch (err) {
+    list.replaceChildren(element("p", "inline-error", err?.message || "Could not load Recently Deleted."));
+  }
+}
+
+function openTrash() {
+  if (!cloudMode || !cloudUser) return;
+  openDialog(trashDialog);
+  renderTrashList();
+}
+
+async function restoreDeletedMemory(memoryId) {
+  if (busy || !cloudMode || !cloudUser || !memoryId) return;
+  setBusy(true);
+  try {
+    const res = await apiFetch(`/api/memories/${encodeURIComponent(memoryId)}/restore`, { method: "POST" });
+    if (res.memory) {
+      await persist((latest) => ({
+        ...latest,
+        memories: [...latest.memories.filter((m) => m.id !== res.memory.id), res.memory]
+      }));
+      refreshHome();
+      renderTimeline(activeYear);
+      refreshActivityBadge();
+    }
+    await renderTrashList();
+    notify("Memory restored");
+  } catch (err) {
+    notify(err?.message || "Could not restore memory");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function startBackgroundSync() {
+  clearInterval(backgroundSyncTimer);
+  backgroundSyncTimer = 0;
+  if (!cloudMode || !cloudUser) return;
+  backgroundSyncTimer = setInterval(() => {
+    if (document.hidden || busy || photoTask || editor.open || $("#app-shell").hidden) return;
+    if (cloudMode && cloudUser) syncWithCloud(false);
+  }, 20000);
+}
+
+function stopBackgroundSync() {
+  clearInterval(backgroundSyncTimer);
+  backgroundSyncTimer = 0;
+}
+
 async function syncWithCloud(full = false) {
   if (!cloudMode || !cloudUser || syncInFlight) return;
   syncInFlight = true;
   try {
+    const prevSajid = Number(state.hearts?.sajid) || 0;
+    const prevFlaka = Number(state.hearts?.flaka) || 0;
+    const prevCover = state.coverPhoto;
+
     const query = !full && lastSyncedAt ? `?since=${encodeURIComponent(lastSyncedAt)}` : "";
     const data = await apiFetch(`/api/sync${query}`);
     lastSyncedAt = data.serverTime;
+
+    const memoriesChanged = full
+      || (data.memories?.length ?? 0) > 0
+      || (data.deletedIds?.length ?? 0) > 0
+      || (data.settings && (data.settings.coverPhoto ?? null) !== prevCover);
+    const scheduleChanged = full
+      || (data.scheduleBlocks?.length ?? 0) > 0
+      || (data.deletedScheduleBlockIds?.length ?? 0) > 0
+      || (data.scheduleTemplates?.length ?? 0) > 0
+      || (data.deletedScheduleTemplateIds?.length ?? 0) > 0;
 
     await persist((latest) => {
       const localUnsynced = latest.memories.filter((m) => !m.sample && !m.updatedAt);
@@ -3398,6 +3858,7 @@ async function syncWithCloud(full = false) {
         scheduleBlocks: [...blockMap.values()],
         scheduleTemplates: [...tplMap.values()],
         heartsDay: data.heartsDay || nowDate(),
+        heartStats: data.heartStats ?? latest.heartStats,
         hearts: data.hearts
           ? (latest.heartsDay === (data.heartsDay || nowDate())
               ? {
@@ -3412,12 +3873,24 @@ async function syncWithCloud(full = false) {
       };
     });
 
-    refreshHome();
-    if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
-    renderTimeline(activeYear);
-    renderWeek();
-    renderHeartScore();
+    if (memoriesChanged) {
+      refreshHome();
+      if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
+      renderTimeline(activeYear);
+    }
+    if (scheduleChanged) {
+      renderWeek();
+    }
+
+    const partnerKey = currentUserKey() === "sajid" ? "flaka" : "sajid";
+    const partnerBumped = partnerKey === "sajid"
+      ? (Number(state.hearts?.sajid) || 0) > prevSajid
+      : (Number(state.hearts?.flaka) || 0) > prevFlaka;
+    renderHeartScore(partnerBumped ? partnerKey : null);
     refreshActivityBadge();
+    if (heartsDialog?.open) renderHeartHistory();
+    if (activityDialog?.open) renderActivityList();
+
     if (selectedMemory && reader.open) {
       const updated = state.memories.find((m) => m.id === selectedMemory.id);
       if (updated) {
@@ -3429,6 +3902,7 @@ async function syncWithCloud(full = false) {
   } catch (err) {
     if (err.status === 401) {
       cloudUser = null;
+      stopBackgroundSync();
       showAuthGate();
     }
   } finally {
@@ -4357,6 +4831,12 @@ function revealVault(animate = true) {
     });
   }
   showCurrentPage(animate);
+  if (cloudMode && cloudUser) startBackgroundSync();
+  if (pendingPushMemoryId) {
+    const id = pendingPushMemoryId;
+    pendingPushMemoryId = null;
+    setTimeout(() => handlePushTarget(id), 120);
+  }
 }
 
 function lockJournal() {
@@ -4675,6 +5155,25 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.placeMemory) {
     mapDialog.close();
     openMemory(button.dataset.placeMemory);
+  } else if (button.id === "heart-score" || button.id === "heart-streak-pill") {
+    openHeartHistory();
+  } else if (button.id === "open-trash-btn") {
+    closeDialog(settings, true);
+    openTrash();
+  } else if (button.dataset.restoreMemory) {
+    restoreDeletedMemory(button.dataset.restoreMemory);
+  } else if (button.id === "push-toggle-btn") {
+    togglePushNotifications();
+  } else if (button.id === "push-test-btn") {
+    sendTestPush();
+  } else if (button.id === "make-cover-photo-btn") {
+    if (!photoTask && !busy && selectedPhotoIndex > 0 && selectedPhotoIndex < draftPhotos.length) {
+      const [picked] = draftPhotos.splice(selectedPhotoIndex, 1);
+      draftPhotos.unshift(picked);
+      selectedPhotoIndex = 0;
+      renderDraftPhotos();
+      notify("Set as cover photo");
+    }
   }
 });
 
@@ -5117,6 +5616,14 @@ document.querySelectorAll("dialog").forEach((dialog) => {
 
 form.addEventListener("input", saveEditorDraft);
 
+$("#photo-caption-input")?.addEventListener("input", (event) => {
+  const ref = draftPhotos[selectedPhotoIndex];
+  if (!ref) return;
+  const val = event.target.value;
+  if (val.trim()) draftCaptions[ref] = val;
+  else delete draftCaptions[ref];
+});
+
 form.addEventListener("change", (event) => {
   if (event.target.name !== "precision") return;
   const previous = editorDate(activePrecision);
@@ -5230,6 +5737,11 @@ form.addEventListener("submit", async (event) => {
   }
   const existing = editingId ? state.memories.find((m) => m.id === editingId) : null;
   const nowIso = new Date().toISOString();
+  const cleanCaptions = {};
+  for (const ref of draftPhotos) {
+    const cap = String(draftCaptions[ref] || "").trim().slice(0, 180);
+    if (cap) cleanCaptions[ref] = cap;
+  }
   const record = {
     id: editingId ?? makeId("mem"),
     title,
@@ -5237,6 +5749,7 @@ form.addEventListener("submit", async (event) => {
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
     photos: [...draftPhotos],
+    captions: cleanCaptions,
     place,
     milestone: $("#memory-milestone").checked,
     partnerNote: existing?.partnerNote ?? null,
@@ -5346,6 +5859,8 @@ $("#cloud-logout-btn").addEventListener("click", async () => {
   setBusy(true);
   try {
     if (pendingHeartDelta > 0) await flushHeartTaps(false);
+    stopBackgroundSync();
+    clearSwPhotoCache();
     await apiFetch("/api/auth/logout", { method: "POST" });
     cloudUser = null;
     closeDialog(settings, true);
@@ -5386,6 +5901,17 @@ window.addEventListener("pageshow", (event) => {
 });
 
 async function start() {
+  registerServiceWorker();
+  try {
+    const params = new URLSearchParams(location.search);
+    const openMem = params.get("openMemory");
+    if (openMem) {
+      pendingPushMemoryId = openMem;
+      params.delete("openMemory");
+      const cleanSearch = params.toString();
+      history.replaceState({}, "", location.pathname + (cleanSearch ? `?${cleanSearch}` : "") + location.hash);
+    }
+  } catch {}
   try {
     database = await connectDatabase();
     await hydratePhotoCache();

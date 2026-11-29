@@ -18,11 +18,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261128t">
+  <link rel="stylesheet" href="styles.css?v=20261129a">
   <title>Our Days</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261128w" defer></script>
+  <script src="app.js?v=20261129a" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -101,7 +101,7 @@
               <span class="since-spark" aria-hidden="true">✦</span>
               <span class="since-line" aria-hidden="true"></span>
             </p>
-            <div class="heart-score" id="heart-score" aria-label="Love hearts sent today (resets at midnight)" title="Today’s hearts · resets at midnight">
+            <button type="button" class="heart-score" id="heart-score" aria-label="Love hearts sent today, tap for scoreboard" title="Today’s hearts · tap for scoreboard">
               <span class="heart-score-side is-sajid" id="heart-side-sajid">
                 <span class="initial-ring is-sajid" aria-label="Sajid">S</span>
                 <strong id="heart-count-sajid">0</strong>
@@ -113,10 +113,12 @@
                 <strong id="heart-count-flaka">0</strong>
                 <span class="initial-ring is-flaka" aria-label="Flaka">F</span>
               </span>
-            </div>
+            </button>
+            <button type="button" id="heart-streak-pill" class="heart-streak-pill" hidden></button>
           </div>
 
           <div class="hero-footer">
+            <button type="button" id="home-throwback" class="home-throwback" hidden></button>
             <button type="button" id="home-photo-pill" class="home-photo-pill" hidden>
               <span id="home-photo-caption" class="home-photo-caption"></span>
               <span id="home-photo-date" class="home-photo-date"></span>
@@ -393,7 +395,14 @@
         <p id="letter-intro" class="settings-note" hidden>A little piece of our story, in your own words.</p>
         <div id="photo-section" class="photo-section">
           <div id="photo-list" class="photo-list"></div>
-          <p id="photo-cover-hint" class="settings-note" hidden>Tap any photo to make it the cover.</p>
+          <div id="photo-caption-bar" class="photo-caption-bar" hidden>
+            <div class="photo-caption-head">
+              <span id="photo-caption-label" class="field-caption">Cover photo caption</span>
+              <button type="button" id="make-cover-photo-btn" class="mini-preset" hidden>Set as cover</button>
+            </div>
+            <input id="photo-caption-input" type="text" maxlength="180" placeholder="Add a short caption for this photo (optional)">
+          </div>
+          <p id="photo-cover-hint" class="settings-note" hidden>Tap any photo to add a caption or make it the cover.</p>
           <label class="photo-picker"><span data-icon="image"></span> <span id="photo-picker-label">Add photos (up to 6)</span><input id="photos" type="file" accept="image/*" multiple></label>
           <div id="exif-suggestion" class="exif-suggestion" hidden>
             <span id="exif-suggestion-text"></span>
@@ -473,6 +482,9 @@
             <button type="button" id="sync-now-btn" class="subtle">Sync</button>
           </div>
           <div class="cloud-box-actions">
+            <button type="button" id="push-toggle-btn" class="subtle" hidden><span data-icon="bell"></span> <span id="push-toggle-label">Enable iPhone notifications</span></button>
+            <button type="button" id="push-test-btn" class="text-button push-test-btn" hidden>Send test notification</button>
+            <p id="push-help-note" class="settings-note" hidden></p>
             <button type="button" id="add-passkey-btn" class="subtle"><span data-icon="key"></span> Add Face ID / Passkey</button>
             <button type="button" id="upload-local-btn" class="subtle" hidden>Upload local memories to cloud</button>
           </div>
@@ -491,6 +503,7 @@
         </div>
 
         <div class="settings-group" aria-label="Vault tools">
+          <button type="button" id="open-trash-btn" class="settings-row" hidden><span data-icon="trash"></span><span>Recently deleted (30 days)</span></button>
           <button type="button" id="export-ics" class="settings-row"><span data-icon="calendar"></span><span>Add anniversary to Apple Calendar</span></button>
           <button type="button" id="export-backup" class="settings-row"><span data-icon="download"></span><span>Export vault backup (.json)</span></button>
           <label id="restore-backup-row" class="settings-row cover-upload" data-admin-only><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
@@ -633,6 +646,39 @@
         </form>
 
         <div id="templates-list" class="templates-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="hearts-dialog" class="sheet hearts-sheet" tabindex="-1" aria-labelledby="hearts-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="hearts-heading">Daily hearts</h2>
+          <p id="hearts-subtitle" class="sheet-subtitle">Resets at midnight UK time · tap anywhere on Home to send love</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close heart history" data-icon="close"></button>
+      </header>
+      <div class="hearts-body">
+        <div id="hearts-summary-grid" class="hearts-summary-grid"></div>
+        <div id="hearts-history-list" class="hearts-history-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="trash-dialog" class="sheet trash-sheet" tabindex="-1" aria-labelledby="trash-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="trash-heading">Recently deleted</h2>
+          <p class="sheet-subtitle">Deleted memories stay recoverable for 30 days</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close recently deleted" data-icon="close"></button>
+      </header>
+      <div class="trash-body">
+        <div id="trash-list" class="place-list"></div>
       </div>
     </div>
   </dialog>

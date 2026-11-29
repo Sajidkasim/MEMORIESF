@@ -32,6 +32,164 @@ async function readTodayHearts(env, todayKey = ukDayKey()) {
   return hearts;
 }
 
+function shiftDayKey(dayKey, deltaDays) {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+async function readHeartStats(env, todayKey = ukDayKey()) {
+  const stats = { sajidWins: 0, flakaWins: 0, ties: 0, streakDays: 0, recentDays: [] };
+  try {
+    const res = await env.DB.prepare(
+      "SELECT day_key, sajid, flaka FROM heart_history ORDER BY day_key DESC LIMIT 90"
+    ).all();
+    const rows = res.results ?? [];
+    const activeDays = new Set();
+    for (const r of rows) {
+      const s = Number(r.sajid) || 0;
+      const f = Number(r.flaka) || 0;
+      if (s > 0 || f > 0) activeDays.add(r.day_key);
+      if (r.day_key < todayKey && (s > 0 || f > 0)) {
+        if (s > f) stats.sajidWins += 1;
+        else if (f > s) stats.flakaWins += 1;
+        else stats.ties += 1;
+      }
+      if (stats.recentDays.length < 14 && (s > 0 || f > 0)) {
+        stats.recentDays.push({ day: r.day_key, sajid: s, flaka: f });
+      }
+    }
+    let cursor = activeDays.has(todayKey) ? todayKey : shiftDayKey(todayKey, -1);
+    while (activeDays.has(cursor)) {
+      stats.streakDays += 1;
+      cursor = shiftDayKey(cursor, -1);
+    }
+  } catch {
+    // heart_history table not migrated yet on a fresh preview DB
+  }
+  return stats;
+}
+
+/* ------------------------------------------------------------------
+   Zero-Dependency Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256)
+------------------------------------------------------------------ */
+
+function concatBytes(...arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrays) {
+    out.set(a, off);
+    off += a.length;
+  }
+  return out;
+}
+
+async function hmacSha256(keyBytes, dataBytes) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, dataBytes));
+}
+
+async function hkdfExpandSingle(prk, info, length) {
+  const out = await hmacSha256(prk, concatBytes(info, new Uint8Array([1])));
+  return out.slice(0, length);
+}
+
+async function encryptWebPushPayload(plaintextStr, p256dhB64, authB64) {
+  const uaPublic = base64UrlToBytes(p256dhB64);
+  const authSecret = base64UrlToBytes(authB64);
+  const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, ephemeral.privateKey, 256));
+
+  const enc = new TextEncoder();
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const keyInfo = concatBytes(enc.encode("WebPush: info\0"), uaPublic, asPublic);
+  const ikm = await hkdfExpandSingle(prkKey, keyInfo, 32);
+
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const prk = await hmacSha256(salt, ikm);
+  const cek = await hkdfExpandSingle(prk, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdfExpandSingle(prk, enc.encode("Content-Encoding: nonce\0"), 12);
+
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const padded = concatBytes(enc.encode(plaintextStr), new Uint8Array([2]));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, padded));
+
+  const rsBuf = new Uint8Array(4);
+  new DataView(rsBuf.buffer).setUint32(0, 4096, false);
+  const header = concatBytes(salt, rsBuf, new Uint8Array([asPublic.length]), asPublic);
+  return concatBytes(header, ciphertext);
+}
+
+async function createVapidAuthHeader(endpoint, env) {
+  const enc = new TextEncoder();
+  const headerB64 = bytesToBase64Url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: "mailto:sajid2k15@gmail.com"
+  })));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const privJwk = JSON.parse(env.VAPID_PRIVATE_JWK);
+  const privKey = await crypto.subtle.importKey(
+    "jwk",
+    privJwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privKey, enc.encode(signingInput)));
+  const jwt = `${signingInput}.${bytesToBase64Url(sig)}`;
+  return `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`;
+}
+
+async function sendWebPushToUser(env, targetUserId, payloadObj) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) return { sent: 0 };
+  let rows = [];
+  try {
+    const res = await env.DB.prepare(
+      "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?"
+    ).bind(targetUserId).all();
+    rows = res.results ?? [];
+  } catch {
+    return { sent: 0 };
+  }
+  if (!rows.length) return { sent: 0 };
+  const bodyStr = JSON.stringify(payloadObj);
+  let sent = 0;
+  for (const sub of rows) {
+    try {
+      const [encrypted, authHeader] = await Promise.all([
+        encryptWebPushPayload(bodyStr, sub.p256dh, sub.auth),
+        createVapidAuthHeader(sub.endpoint, env)
+      ]);
+      const res = await fetch(sub.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: authHeader,
+          "Content-Encoding": "aes128gcm",
+          "Content-Type": "application/octet-stream",
+          TTL: "86400",
+          Urgency: "normal"
+        },
+        body: encrypted
+      });
+      if (res.status === 404 || res.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(sub.endpoint).run();
+      } else if (res.ok) {
+        sent += 1;
+      }
+    } catch (err) {
+      console.error(JSON.stringify({ event: "push_error", targetUserId, error: String(err) }));
+    }
+  }
+  return { sent };
+}
+
 /* ------------------------------------------------------------------
    Encoding, Crypto & Cookie Helpers
 ------------------------------------------------------------------ */
@@ -382,6 +540,11 @@ async function verifyInviteToken(env, token) {
 function serializeMemoryRow(row) {
   let photos = [];
   try { photos = JSON.parse(row.photos_json || "[]"); } catch {}
+  let captions = {};
+  try {
+    const parsed = JSON.parse(row.captions_json || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) captions = parsed;
+  } catch {}
   const date = row.date_mode === "day"
     ? { mode: "day", value: row.date_value }
     : row.date_mode === "month"
@@ -407,6 +570,7 @@ function serializeMemoryRow(row) {
     date,
     author: row.author,
     photos,
+    captions,
     place,
     milestone: Boolean(row.milestone),
     partnerNote,
@@ -447,6 +611,15 @@ function validateMemoryPayload(body, id) {
   const photos = Array.isArray(body.photos)
     ? body.photos.filter((p) => typeof p === "string" && p.length < 160).slice(0, 6)
     : [];
+  const captions = {};
+  if (body.captions && typeof body.captions === "object" && !Array.isArray(body.captions)) {
+    const allowedRefs = new Set(photos);
+    for (const [ref, text] of Object.entries(body.captions)) {
+      if (!allowedRefs.has(ref)) continue;
+      const clean = String(text || "").trim().slice(0, 180);
+      if (clean) captions[ref] = clean;
+    }
+  }
 
   const placeName = body.place?.name ? String(body.place.name).trim().slice(0, 100) : null;
   const placeLat = Number.isFinite(body.place?.lat) ? Number(body.place.lat) : null;
@@ -473,7 +646,8 @@ function validateMemoryPayload(body, id) {
     milestone,
     partner_note_author: partnerNoteAuthor,
     partner_note_text: partnerNoteText,
-    photos_json: JSON.stringify(photos)
+    photos_json: JSON.stringify(photos),
+    captions_json: JSON.stringify(captions)
   };
 }
 
@@ -572,7 +746,7 @@ function validateScheduleTemplate(body, id) {
    API Router
 ------------------------------------------------------------------ */
 
-async function handleApi(request, env, url) {
+async function handleApi(request, env, url, ctx) {
   const path = url.pathname;
   const method = request.method;
 
@@ -918,6 +1092,7 @@ async function handleApi(request, env, url) {
     } catch {
       // heart_taps table not migrated yet on a fresh preview DB
     }
+    const heartStats = await readHeartStats(env, heartsDay);
 
     return json({
       serverTime,
@@ -939,7 +1114,8 @@ async function handleApi(request, env, url) {
       scheduleTemplates,
       deletedScheduleTemplateIds,
       hearts,
-      heartsDay
+      heartsDay,
+      heartStats
     });
   }
 
@@ -950,6 +1126,11 @@ async function handleApi(request, env, url) {
     const nowDate = new Date();
     const now = nowDate.toISOString();
     const todayKey = ukDayKey(nowDate);
+    const before = await readTodayHearts(env, todayKey);
+    const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+    const myBefore = before[user.id] || 0;
+    const partnerBefore = before[partnerId] || 0;
+
     const existing = await env.DB.prepare("SELECT count, updated_at FROM heart_taps WHERE user_id = ?").bind(user.id).first();
     const sameDay = existing && ukDayKey(existing.updated_at) === todayKey;
     const nextCount = sameDay ? (Number(existing.count) || 0) + delta : delta;
@@ -958,7 +1139,78 @@ async function handleApi(request, env, url) {
        ON CONFLICT(user_id) DO UPDATE SET count = excluded.count, updated_at = excluded.updated_at`
     ).bind(user.id, nextCount, now).run();
     const hearts = await readTodayHearts(env, todayKey);
-    return json({ ok: true, hearts, heartsDay: todayKey });
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO heart_history (day_key, sajid, flaka, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(day_key) DO UPDATE SET sajid = excluded.sajid, flaka = excluded.flaka, updated_at = excluded.updated_at`
+      ).bind(todayKey, hearts.sajid, hearts.flaka, now).run();
+    } catch {}
+
+    // Notify partner if this tap just overtook their daily lead
+    if (partnerBefore > 0 && myBefore <= partnerBefore && nextCount > partnerBefore && ctx?.waitUntil) {
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${user.displayName} just took the lead!`,
+        body: `Today’s hearts: Sajid ${hearts.sajid} – ${hearts.flaka} Flaka`,
+        url: "./",
+        tag: `heart-lead-${todayKey}`
+      }));
+    }
+
+    const heartStats = await readHeartStats(env, todayKey);
+    return json({ ok: true, hearts, heartsDay: todayKey, heartStats });
+  }
+
+  // GET /api/push/config
+  if (method === "GET" && path === "/api/push/config") {
+    const enabled = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK);
+    let subscribedCount = 0;
+    try {
+      const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM push_subscriptions WHERE user_id = ?").bind(user.id).first();
+      subscribedCount = Number(row?.count) || 0;
+    } catch {}
+    return json({ enabled, publicKey: enabled ? env.VAPID_PUBLIC_KEY : null, subscribedCount });
+  }
+
+  // POST /api/push/subscribe
+  if (method === "POST" && path === "/api/push/subscribe") {
+    const body = await readJsonBody(request);
+    const endpoint = String(body.endpoint || "").trim();
+    const p256dh = String(body.keys?.p256dh || "").trim();
+    const auth = String(body.keys?.auth || "").trim();
+    if (!endpoint.startsWith("https://") || !p256dh || !auth) {
+      throw new ResponseError(400, "Invalid push subscription");
+    }
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at`
+    ).bind(endpoint, user.id, p256dh, auth, now, now).run();
+    return json({ ok: true });
+  }
+
+  // POST /api/push/unsubscribe
+  if (method === "POST" && path === "/api/push/unsubscribe") {
+    const body = await readJsonBody(request);
+    const endpoint = String(body.endpoint || "").trim();
+    if (endpoint) {
+      await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(endpoint, user.id).run();
+    } else {
+      await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(user.id).run();
+    }
+    return json({ ok: true });
+  }
+
+  // POST /api/push/test
+  if (method === "POST" && path === "/api/push/test") {
+    const res = await sendWebPushToUser(env, user.id, {
+      title: "Our Days",
+      body: `Notifications are active on ${user.displayName}’s device.`,
+      url: "./",
+      tag: "our-days-test"
+    });
+    return json({ ok: true, sent: res.sent });
   }
 
   // POST /api/schedule/blocks/bulk-delete
@@ -1122,6 +1374,34 @@ async function handleApi(request, env, url) {
     });
   }
 
+  // GET /api/memories/trash (30-day recently deleted memories)
+  if (method === "GET" && path === "/api/memories/trash") {
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await env.DB.prepare(
+      "SELECT * FROM memories WHERE deleted_at IS NOT NULL AND deleted_at >= ? ORDER BY deleted_at DESC LIMIT 50"
+    ).bind(cutoff).all();
+    const nowMs = Date.now();
+    const items = (res.results ?? []).map((row) => {
+      const delMs = new Date(row.deleted_at).getTime();
+      const daysLeft = Math.max(1, Math.ceil((delMs + 30 * 24 * 60 * 60 * 1000 - nowMs) / (24 * 60 * 60 * 1000)));
+      return { ...serializeMemoryRow(row), deletedAt: row.deleted_at, daysLeft };
+    });
+    return json({ ok: true, items });
+  }
+
+  // POST /api/memories/:id/restore
+  const restoreMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})\/restore$/);
+  if (restoreMatch && method === "POST") {
+    const id = restoreMatch[1];
+    const now = new Date().toISOString();
+    const res = await env.DB.prepare(
+      "UPDATE memories SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL"
+    ).bind(now, id).run();
+    if (!res.meta?.changes) throw new ResponseError(404, "Deleted memory not found");
+    const restored = await env.DB.prepare("SELECT * FROM memories WHERE id = ?").bind(id).first();
+    return json({ ok: true, memory: serializeMemoryRow(restored) });
+  }
+
   // PUT /api/memories/:id
   const memoryMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})$/);
   if (memoryMatch && method === "PUT") {
@@ -1129,13 +1409,15 @@ async function handleApi(request, env, url) {
     const body = await readJsonBody(request);
     const data = validateMemoryPayload(body, id);
     const now = new Date().toISOString();
+    const existingRow = await env.DB.prepare("SELECT id, deleted_at FROM memories WHERE id = ?").bind(id).first();
+    const isBrandNew = !existingRow || Boolean(existingRow.deleted_at);
 
     await env.DB.prepare(
       `INSERT INTO memories (
          id, title, story, date_mode, date_value, date_year, date_month, date_season,
          author, place_name, place_lat, place_lng, milestone,
-         partner_note_author, partner_note_text, photos_json, deleted_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+         partner_note_author, partner_note_text, photos_json, captions_json, deleted_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          story = excluded.story,
@@ -1152,16 +1434,27 @@ async function handleApi(request, env, url) {
          partner_note_author = COALESCE(excluded.partner_note_author, memories.partner_note_author),
          partner_note_text = COALESCE(excluded.partner_note_text, memories.partner_note_text),
          photos_json = excluded.photos_json,
+         captions_json = excluded.captions_json,
          deleted_at = NULL,
          updated_at = excluded.updated_at`
     ).bind(
       data.id, data.title, data.story, data.date_mode, data.date_value, data.date_year,
       data.date_month, data.date_season, data.author, data.place_name, data.place_lat,
       data.place_lng, data.milestone, data.partner_note_author, data.partner_note_text,
-      data.photos_json, now, now
+      data.photos_json, data.captions_json, now, now
     ).run();
 
     const saved = await env.DB.prepare("SELECT * FROM memories WHERE id = ?").bind(id).first();
+    if (isBrandNew && ctx?.waitUntil) {
+      const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${user.displayName} added a new memory`,
+        body: data.title,
+        url: "./#memories",
+        memoryId: id,
+        tag: `memory-${id}`
+      }));
+    }
     return json({ ok: true, memory: serializeMemoryRow(saved) });
   }
 
@@ -1181,10 +1474,21 @@ async function handleApi(request, env, url) {
     const text = body.text ? String(body.text).trim().slice(0, 1000) : null;
     const author = text ? (["Sajid", "Flaka"].includes(body.author) ? body.author : user.displayName) : null;
     const now = new Date().toISOString();
-    const res = await env.DB.prepare(
+    const memRow = await env.DB.prepare("SELECT title FROM memories WHERE id = ? AND deleted_at IS NULL").bind(id).first();
+    if (!memRow) throw new ResponseError(404, "Memory not found");
+    await env.DB.prepare(
       "UPDATE memories SET partner_note_author = ?, partner_note_text = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
     ).bind(author, text, now, id).run();
-    if (!res.meta?.changes) throw new ResponseError(404, "Memory not found");
+    if (text && ctx?.waitUntil) {
+      const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${author} left a note`,
+        body: `On “${memRow.title}”: ${text.slice(0, 90)}`,
+        url: "./#memories",
+        memoryId: id,
+        tag: `note-${id}`
+      }));
+    }
     return json({ ok: true, id, partnerNote: text ? { author, text } : null, updatedAt: now });
   }
 
@@ -1269,11 +1573,11 @@ async function handleApi(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await handleApi(request, env, url);
+        return await handleApi(request, env, url, ctx);
       } catch (err) {
         if (err instanceof ResponseError) {
           return json({ error: err.message }, err.status);
