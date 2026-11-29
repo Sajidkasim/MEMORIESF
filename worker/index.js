@@ -1572,15 +1572,75 @@ async function handleApi(request, env, url, ctx) {
   return json({ error: "Not found" }, 404);
 }
 
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+  if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "no-referrer");
+  if (!headers.has("Permissions-Policy")) headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+async function runDailyHousekeeping(env) {
+  const nowIso = new Date().toISOString();
+  const cutoff30d = new Date(Date.now() - 30 * 86_400_000).toISOString();
+
+  // 1. Clean expired sessions & auth challenges
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso).run();
+  await env.DB.prepare("DELETE FROM auth_challenges WHERE expires_at < ?").bind(nowIso).run();
+
+  // 2. Permanently purge soft-deleted memories older than 30 days
+  await env.DB.prepare(
+    "DELETE FROM memories WHERE deleted_at IS NOT NULL AND deleted_at < ?"
+  ).bind(cutoff30d).run();
+
+  // 3. Clean unreferenced R2 photos older than 30 days
+  const [memRes, settingsRow, oldPhotosRes] = await Promise.all([
+    env.DB.prepare("SELECT photos_json FROM memories").all(),
+    env.DB.prepare("SELECT cover_photo_id FROM vault_settings WHERE id = 1").first(),
+    env.DB.prepare("SELECT id, r2_full_key, r2_thumb_key FROM photos WHERE created_at < ?").bind(cutoff30d).all()
+  ]);
+
+  const referenced = new Set();
+  if (settingsRow?.cover_photo_id && String(settingsRow.cover_photo_id).startsWith("cloud:")) {
+    referenced.add(String(settingsRow.cover_photo_id).slice(6));
+  }
+  for (const row of memRes.results ?? []) {
+    try {
+      const arr = JSON.parse(row.photos_json || "[]");
+      if (Array.isArray(arr)) {
+        for (const ref of arr) {
+          if (typeof ref === "string" && ref.startsWith("cloud:")) {
+            referenced.add(ref.slice(6));
+          }
+        }
+      }
+    } catch {}
+  }
+
+  for (const ph of oldPhotosRes.results ?? []) {
+    if (referenced.has(ph.id)) continue;
+    await Promise.all([
+      env.PHOTOS.delete(ph.r2_full_key).catch(() => {}),
+      env.PHOTOS.delete(ph.r2_thumb_key).catch(() => {})
+    ]);
+    await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(ph.id).run();
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await handleApi(request, env, url, ctx);
+        return withSecurityHeaders(await handleApi(request, env, url, ctx));
       } catch (err) {
         if (err instanceof ResponseError) {
-          return json({ error: err.message }, err.status);
+          return withSecurityHeaders(json({ error: err.message }, err.status));
         }
         console.error(JSON.stringify({
           event: "api_error",
@@ -1588,9 +1648,16 @@ export default {
           method: request.method,
           error: err instanceof Error ? err.message : String(err)
         }));
-        return json({ error: "Internal server error" }, 500);
+        return withSecurityHeaders(json({ error: "Internal server error" }, 500));
       }
     }
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetRes);
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runDailyHousekeeping(env).catch((err) => {
+      console.error("Housekeeping failed:", err instanceof Error ? err.message : String(err));
+    }));
   }
 };

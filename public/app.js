@@ -130,7 +130,8 @@ function initialState() {
     scheduleTemplates: [],
     hearts: { sajid: 0, flaka: 0 },
     heartsDay: nowDate(),
-    heartStats: null
+    heartStats: null,
+    offlineQueue: []
   };
 }
 
@@ -354,6 +355,7 @@ function displayImage(ref, className = "", loading = "eager", preferThumb = fals
   const img = element("img", className);
   img.alt = "";
   img.loading = loading;
+  img.decoding = "async";
   img.draggable = false;
   const src = resolvePhotoSrc(ref, preferThumb);
   if (src) {
@@ -457,13 +459,20 @@ async function processPhotoFile(file) {
     const [blob, thumbBlob] = await Promise.all([makeBlob(1600, 0.86), makeBlob(560, 0.8)]);
     const hash = await hashBlob(blob);
 
-    if (cloudMode && cloudUser) {
-      const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
-      const id = uploaded.id;
-      if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
-      photoUrlCache.set(id, URL.createObjectURL(blob));
-      photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
-      return { ref: uploaded.ref, hash, duplicate: Boolean(uploaded.duplicate) };
+    if (cloudMode && cloudUser && navigator.onLine !== false) {
+      try {
+        const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
+        const id = uploaded.id;
+        if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
+        photoUrlCache.set(id, URL.createObjectURL(blob));
+        photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
+        return { ref: uploaded.ref, hash, duplicate: Boolean(uploaded.duplicate) };
+      } catch (err) {
+        if (err && typeof err.status === "number" && err.status >= 400 && err.status < 500) {
+          throw err;
+        }
+        // Offline or network hiccup: save locally in IndexedDB and upload automatically on reconnect
+      }
     }
 
     const id = makeId("img");
@@ -1518,20 +1527,13 @@ function renderYearChapter(year, entries) {
 let yearCountsByYear = new Map();
 let suppressStripClickUntil = 0;
 
-function animateChapterCards(chapterEl) {
-  if (!chapterEl || motion.matches) return;
-  const cards = chapterEl.querySelectorAll(".memory-item");
-  cards.forEach((card, i) => {
-    card.classList.remove("is-cascading");
-    card.style.setProperty("--stagger", `${Math.min(i, 7) * 52}ms`);
-  });
-  void chapterEl.offsetWidth;
-  cards.forEach((card) => card.classList.add("is-cascading"));
-}
-
 function scrollToYear(year, animate = true, fromScrub = false) {
   const nextIndex = yearList.indexOf(Number(year));
   if (nextIndex < 0) return;
+  if (chapterScrollFrame) {
+    cancelAnimationFrame(chapterScrollFrame);
+    chapterScrollFrame = 0;
+  }
   const prevIndex = yearList.indexOf(activeYear);
   const width = chaptersRail.clientWidth;
   activeYear = yearList[nextIndex];
@@ -1552,10 +1554,10 @@ function scrollToYear(year, animate = true, fromScrub = false) {
         inner.getAnimations().forEach((a) => a.cancel());
         inner.animate(
           [
-            { opacity: 0.42, transform: `translate3d(${dir * 26}px, 0, 0) scale(0.985)` },
-            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
+            { opacity: 0.82, transform: `translate3d(${dir * 10}px, 0, 0)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" }
           ],
-          { duration: 260, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
+          { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
         );
       }
     }
@@ -1566,14 +1568,13 @@ function scrollToYear(year, animate = true, fromScrub = false) {
   if (distance === 0 && Math.abs(chaptersRail.scrollLeft - targetLeft) < 2) return;
   if (distance === 1) {
     isChapterGliding = true;
-    glideScrollLeft(chaptersRail, targetLeft, 390, () => {
-      animateChapterCards(targetChapter);
+    glideScrollLeft(chaptersRail, targetLeft, 340, () => {
       requestAnimationFrame(() => { isChapterGliding = false; });
     });
     return;
   }
 
-  // Multi-year jump: snap straight to destination, glide chapter smoothly + cascade cards
+  // Multi-year jump: snap cleanly and glide the incoming chapter with zero card pop/flash
   cancelGlide(chaptersRail);
   isChapterGliding = true;
   chaptersRail.scrollLeft = targetLeft;
@@ -1583,13 +1584,12 @@ function scrollToYear(year, animate = true, fromScrub = false) {
     incoming.getAnimations().forEach((a) => a.cancel());
     incoming.animate(
       [
-        { opacity: 0, transform: `translate3d(${direction * 46}px, 0, 0) scale(0.975)` },
-        { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
+        { opacity: 0.36, transform: `translate3d(${direction * 22}px, 0, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" }
       ],
-      { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
+      { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
     );
   }
-  animateChapterCards(targetChapter);
   requestAnimationFrame(() => { isChapterGliding = false; });
 }
 
@@ -1706,8 +1706,6 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     applyWaveScale(-1);
     if (wasDragging) {
       suppressStripClickUntil = Date.now() + 260;
-      const currentIdx = yearList.indexOf(activeYear);
-      if (currentIdx >= 0) animateChapterCards(chaptersRail.children[currentIdx]);
       syncYearStripActive(true);
     }
   }
@@ -3776,13 +3774,119 @@ async function restoreDeletedMemory(memoryId) {
   }
 }
 
+function isNetworkError(err) {
+  return navigator.onLine === false || !err || typeof err.status !== "number" || err.status >= 500;
+}
+
+function updateOnlineIndicator(syncing = false) {
+  const pill = $("#offline-pill");
+  if (!pill) return;
+  const queued = (state.offlineQueue ?? []).length;
+  if (navigator.onLine === false) {
+    pill.textContent = queued ? `Offline · ${queued} queued` : "Offline";
+    pill.hidden = false;
+  } else if (syncing) {
+    pill.textContent = "Syncing…";
+    pill.hidden = false;
+  } else if (queued && cloudMode && cloudUser) {
+    pill.textContent = `${queued} pending`;
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+
+async function enqueueOfflineOp(op) {
+  await persist((latest) => {
+    const prev = Array.isArray(latest.offlineQueue) ? latest.offlineQueue : [];
+    const filtered = prev.filter((item) => !(item.id === op.id && item.type === op.type));
+    return { ...latest, offlineQueue: [...filtered, op] };
+  });
+  updateOnlineIndicator(false);
+}
+
+let flushingOfflineQueue = false;
+async function flushOfflineQueue(showToast = false) {
+  if (flushingOfflineQueue || !cloudMode || !cloudUser || navigator.onLine === false) return 0;
+  const queue = Array.isArray(state.offlineQueue) ? [...state.offlineQueue] : [];
+  if (!queue.length) return 0;
+  flushingOfflineQueue = true;
+  updateOnlineIndicator(true);
+  let syncedCount = 0;
+  try {
+    const remaining = [];
+    let failed = false;
+    for (const op of queue) {
+      if (failed) {
+        remaining.push(op);
+        continue;
+      }
+      try {
+        if (op.type === "upsert_memory") {
+          const current = state.memories.find((m) => m.id === op.id) || op.record;
+          if (!current) continue;
+          const nextPhotos = [];
+          const nextCaptions = { ...(current.captions || {}) };
+          for (const ref of current.photos ?? []) {
+            if (ref.startsWith("idb:") && database) {
+              const rec = await idbGet("photos", ref.slice(4));
+              if (rec?.blob) {
+                const uploaded = await uploadPhotoBlobsToCloud(rec.blob, rec.thumbBlob || rec.blob);
+                nextPhotos.push(uploaded.ref);
+                if (nextCaptions[ref]) {
+                  nextCaptions[uploaded.ref] = nextCaptions[ref];
+                  delete nextCaptions[ref];
+                }
+                continue;
+              }
+            }
+            nextPhotos.push(ref);
+          }
+          const payload = { ...current, photos: nextPhotos, captions: nextCaptions };
+          const saved = await cloudUpsertMemory(payload);
+          payload.createdAt = saved.memory?.createdAt ?? payload.createdAt;
+          payload.updatedAt = saved.memory?.updatedAt ?? payload.updatedAt;
+          await persist((latest) => ({
+            ...latest,
+            memories: latest.memories.map((m) => (m.id === payload.id ? payload : m))
+          }));
+          syncedCount += 1;
+        } else if (op.type === "partner_note") {
+          await cloudSavePartnerNote(op.id, op.partnerNote);
+          syncedCount += 1;
+        } else if (op.type === "delete_memory") {
+          try {
+            await cloudDeleteMemory(op.id);
+          } catch (err) {
+            if (err?.status !== 404) throw err;
+          }
+          syncedCount += 1;
+        }
+      } catch (err) {
+        if (isNetworkError(err)) {
+          failed = true;
+          remaining.push(op);
+        }
+      }
+    }
+    await persist((latest) => ({ ...latest, offlineQueue: remaining }));
+    if (showToast && syncedCount > 0) {
+      notify(syncedCount === 1 ? "Synced 1 offline change" : `Synced ${syncedCount} offline changes`);
+    }
+  } finally {
+    flushingOfflineQueue = false;
+    updateOnlineIndicator(false);
+  }
+  return syncedCount;
+}
+
 function startBackgroundSync() {
   clearInterval(backgroundSyncTimer);
   backgroundSyncTimer = 0;
   if (!cloudMode || !cloudUser) return;
   backgroundSyncTimer = setInterval(() => {
     if (document.hidden || busy || photoTask || editor.open || $("#app-shell").hidden) return;
-    if (cloudMode && cloudUser) syncWithCloud(false);
+    if (cloudMode && cloudUser && navigator.onLine !== false) syncWithCloud(false);
   }, 20000);
 }
 
@@ -3792,7 +3896,10 @@ function stopBackgroundSync() {
 }
 
 async function syncWithCloud(full = false) {
-  if (!cloudMode || !cloudUser || syncInFlight) return;
+  if (!cloudMode || !cloudUser || syncInFlight || navigator.onLine === false) return;
+  if ((state.offlineQueue ?? []).length) {
+    await flushOfflineQueue(true);
+  }
   syncInFlight = true;
   try {
     const prevSajid = Number(state.hearts?.sajid) || 0;
@@ -4885,6 +4992,18 @@ window.addEventListener("pagehide", () => {
   if (pendingHeartDelta > 0) flushHeartTaps(true);
 });
 
+window.addEventListener("online", () => {
+  updateOnlineIndicator(false);
+  if (cloudMode && cloudUser && !$("#app-shell").hidden) {
+    flushOfflineQueue(true).then(() => syncWithCloud(false));
+    if (pendingHeartDelta > 0) flushHeartTaps(false);
+  }
+});
+window.addEventListener("offline", () => {
+  updateOnlineIndicator(false);
+  notify("You’re offline · vault stays readable & edits will sync later");
+});
+
 $("#theme-toggle").addEventListener("click", () => {
   preferredTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   try { localStorage.setItem("all-our-days-theme", preferredTheme); } catch {}
@@ -5580,20 +5699,33 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
   const noteAuthor = selectedMemory.partnerNote?.author ?? partnerFor(selectedMemory.author);
   const partnerNote = text ? { author: noteAuthor, text } : null;
   setBusy(true);
+  let queuedOffline = false;
   try {
     if (cloudMode && cloudUser) {
-      await cloudSavePartnerNote(selectedMemory.id, partnerNote);
+      if (navigator.onLine === false) {
+        queuedOffline = true;
+      } else {
+        try {
+          await cloudSavePartnerNote(selectedMemory.id, partnerNote);
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
     }
     const nowIso = new Date().toISOString();
     await persist((latest) => ({
       ...latest,
       memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote, updatedAt: nowIso } : entry))
     }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "partner_note", id: selectedMemory.id, partnerNote });
+    }
     selectedMemory = state.memories.find((m) => m.id === selectedMemory.id);
     renderPartnerNote(selectedMemory);
     renderTimeline(activeYear);
     refreshActivityBadge();
-    notify(text ? "Note added" : "Note removed");
+    notify(queuedOffline ? "Saved offline · will sync when back online" : (text ? "Note added" : "Note removed"));
   } catch {
     notify("Could not save note");
   } finally {
@@ -5757,16 +5889,29 @@ form.addEventListener("submit", async (event) => {
     createdAt: existing?.createdAt ?? nowIso,
     updatedAt: nowIso
   };
+  let queuedOffline = false;
   try {
     if (cloudMode && cloudUser) {
-      const saved = await cloudUpsertMemory(record);
-      record.createdAt = saved.memory?.createdAt ?? record.createdAt;
-      record.updatedAt = saved.memory?.updatedAt ?? nowIso;
+      if (navigator.onLine === false || record.photos.some((ref) => ref.startsWith("idb:"))) {
+        queuedOffline = true;
+      } else {
+        try {
+          const saved = await cloudUpsertMemory(record);
+          record.createdAt = saved.memory?.createdAt ?? record.createdAt;
+          record.updatedAt = saved.memory?.updatedAt ?? nowIso;
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
     }
     await persist((latest) => ({
       ...latest,
       memories: [...latest.memories.filter((entry) => entry.id !== record.id), record]
     }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "upsert_memory", id: record.id, record });
+    }
     clearEditorDraft();
     closeDialog(editor);
     if (reader.open) closeDialog(reader, true);
@@ -5777,7 +5922,9 @@ form.addEventListener("submit", async (event) => {
     renderTimeline(targetYear, record.id);
     refreshActivityBadge();
     if (location.hash !== "#memories") location.hash = "#memories";
-    notify(record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`);
+    notify(queuedOffline
+      ? "Saved offline · will sync when back online"
+      : (record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`));
   } catch {
     $("#editor-error").textContent = "Couldn’t save the memory right now. Your draft is still here.";
   } finally {
@@ -5791,15 +5938,31 @@ $("#delete-memory").addEventListener("click", async () => {
     : "Delete this memory from this browser?";
   if (busy || photoTask || !editingId || !window.confirm(promptText)) return;
   setBusy(true);
+  let queuedOffline = false;
   try {
-    if (cloudMode && cloudUser) await cloudDeleteMemory(editingId);
-    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
+    if (cloudMode && cloudUser) {
+      if (navigator.onLine === false) {
+        queuedOffline = true;
+      } else {
+        try {
+          await cloudDeleteMemory(editingId);
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
+    }
+    const deletedId = editingId;
+    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== deletedId) }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "delete_memory", id: deletedId });
+    }
     closeDialog(editor);
     if (reader.open) closeDialog(reader, true);
     refreshHome();
     renderTimeline(activeYear);
     refreshActivityBadge();
-    notify("Memory deleted");
+    notify(queuedOffline ? "Deleted offline · will sync when back online" : "Memory deleted");
   } catch {
     $("#editor-error").textContent = "The memory couldn’t be deleted.";
   } finally {
@@ -5922,6 +6085,7 @@ async function start() {
   }
 
   ensureDailyHearts();
+  updateOnlineIndicator(false);
   refreshHome();
   renderTimeline(defaultTimelineYear());
   renderWeek();
