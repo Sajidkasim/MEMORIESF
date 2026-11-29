@@ -3580,7 +3580,7 @@ async function handlePushTarget(memoryId) {
   const target = state.memories.find((m) => m.id === memoryId);
   if (target) {
     hasUserNavigatedYear = true;
-    if (location.hash !== "#memories") location.hash = "#memories";
+    if (location.hash !== "#memories") navigateToTab("memories", false);
     scrollToYear(dateParts(target.date)[0], false);
     openMemory(target.id);
   }
@@ -5157,6 +5157,20 @@ function attachHorizontalSwipe(cardEl, onStep) {
   let dx = 0;
   let locked = "";
 
+  cardEl.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    if (event.target.closest("button, a, input")) return;
+    const tx = event.touches[0].clientX;
+    // Block iOS Safari edge-swipe back/forward gesture when starting a card swipe near screen edges
+    if (tx <= 32 || tx >= window.innerWidth - 32) {
+      event.preventDefault();
+    }
+  }, { passive: false });
+
+  cardEl.addEventListener("touchmove", (event) => {
+    if (locked === "h") event.preventDefault();
+  }, { passive: false });
+
   cardEl.addEventListener("pointerdown", (event) => {
     if (event.button && event.button !== 0) return;
     if (event.target.closest("button, a, input")) return;
@@ -6610,6 +6624,15 @@ function updateBottomTabs(activeTab) {
   });
 }
 
+function navigateToTab(tab, focus = true) {
+  const nextHash = tab === "memories" ? "#memories" : tab === "week" ? "#week" : tab === "faith" ? "#faith" : "";
+  const nextUrl = location.pathname + location.search + nextHash;
+  if ((location.hash || "") !== nextHash) {
+    history.replaceState(null, "", nextUrl);
+  }
+  showCurrentPage(focus);
+}
+
 let lastPageTab = null;
 function showCurrentPage(focus = false) {
   const page = activePageTab();
@@ -6853,6 +6876,23 @@ entranceForm.addEventListener("submit", (event) => {
   submitEntrance();
 });
 
+$(".brand")?.addEventListener("click", (event) => {
+  event.preventDefault();
+  if (mapDialog.open) closeDialog(mapDialog, true);
+  updateBottomTabs("home");
+  navigateToTab("home", true);
+});
+
+// Prevent iOS Safari edge-swipe back/forward gesture inside the app
+document.addEventListener("touchstart", (event) => {
+  if (event.touches.length !== 1 || $("#app-shell").hidden) return;
+  if (event.target?.closest?.("button, a, input, textarea, select, #leaflet-map")) return;
+  const x = event.touches[0].clientX;
+  if (x <= 24 || x >= window.innerWidth - 24) {
+    event.preventDefault();
+  }
+}, { passive: false });
+
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
@@ -6866,19 +6906,19 @@ document.addEventListener("click", (event) => {
     } else if (target === "memories") {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("memories");
-      if (location.hash !== "#memories") location.hash = "#memories";
+      navigateToTab("memories", true);
     } else if (target === "week") {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("week");
-      if (location.hash !== "#week") location.hash = "#week";
+      navigateToTab("week", true);
     } else if (target === "faith") {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("faith");
-      if (location.hash !== "#faith") location.hash = "#faith";
+      navigateToTab("faith", true);
     } else {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("home");
-      if (location.hash) location.hash = "";
+      navigateToTab("home", true);
     }
   } else if (button.dataset.faithTab) {
     setFaithTab(button.dataset.faithTab, false);
@@ -7162,7 +7202,7 @@ document.addEventListener("click", (event) => {
     const target = state.memories.find((m) => m.id === button.dataset.activityMemory);
     if (target) {
       hasUserNavigatedYear = true;
-      if (location.hash !== "#memories") location.hash = "#memories";
+      if (location.hash !== "#memories") navigateToTab("memories", false);
       scrollToYear(dateParts(target.date)[0], false);
       openMemory(target.id);
     }
@@ -7218,7 +7258,7 @@ document.addEventListener("click", (event) => {
     searchDialog.close();
     const target = state.memories.find((m) => m.id === button.dataset.searchMemory);
     if (target) {
-      if (location.hash !== "#memories") location.hash = "#memories";
+      if (location.hash !== "#memories") navigateToTab("memories", false);
       scrollToYear(dateParts(target.date)[0], false);
       openMemory(target.id);
     }
@@ -7892,7 +7932,7 @@ form.addEventListener("submit", async (event) => {
     refreshHome();
     renderTimeline(targetYear, record.id);
     refreshActivityBadge();
-    if (location.hash !== "#memories") location.hash = "#memories";
+    if (location.hash !== "#memories") navigateToTab("memories", false);
     notify(queuedOffline
       ? "Saved offline · will sync when back online"
       : (record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`));
