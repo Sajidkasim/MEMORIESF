@@ -5065,6 +5065,7 @@ function faithDailyEntryFor(dayKey = faithUkDayKey(), offset = 0) {
 }
 
 const cardResizeTimers = new WeakMap();
+const cardDragOffsets = new WeakMap();
 
 function smoothResizeCard(cardEl, mutateFn) {
   if (!cardEl || cardEl.hidden || motion.matches) {
@@ -5092,7 +5093,7 @@ function smoothResizeCard(cardEl, mutateFn) {
     wrap?.classList.remove("is-resizing");
     cardResizeTimers.delete(cardEl);
   };
-  const timer = setTimeout(finish, 360);
+  const timer = setTimeout(finish, 400);
   cardResizeTimers.set(cardEl, timer);
 }
 
@@ -5102,6 +5103,9 @@ function transitionDeckCard(cardEl, dir, mutateFn) {
     return;
   }
   const wrap = cardEl.closest(".faith-deck-wrap");
+  const startDrag = cardDragOffsets.get(cardEl) || { x: 0, rot: 0 };
+  cardDragOffsets.delete(cardEl);
+
   if (wrap) {
     const rect = cardEl.getBoundingClientRect();
     const ghost = cardEl.cloneNode(true);
@@ -5109,62 +5113,70 @@ function transitionDeckCard(cardEl, dir, mutateFn) {
     ghost.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
     ghost.classList.add("faith-deck-ghost");
     ghost.style.height = `${rect.height}px`;
+    ghost.style.transform = "";
     ghost.setAttribute("aria-hidden", "true");
     wrap.append(ghost);
 
-    const exitX = dir > 0 ? -84 : 84;
-    const exitRot = dir > 0 ? -3.4 : 3.4;
+    // Full, unclipped card throw smoothly out past the viewport edge
+    const travelX = Math.max(rect.width + 64, 420) * (dir > 0 ? -1 : 1);
+    const exitRot = dir > 0 ? -7.5 : 7.5;
+    const fromTransform = `translate3d(${startDrag.x.toFixed(1)}px, 0, 0) rotate(${startDrag.rot.toFixed(2)}deg) scale(1)`;
     const ghostAnim = ghost.animate(
       [
-        { opacity: 1, transform: "translate3d(0, 0, 0) rotate(0deg) scale(1)" },
-        { opacity: 0, transform: `translate3d(${exitX}px, 8px, 0) rotate(${exitRot}deg) scale(0.955)` }
+        { opacity: 1, transform: fromTransform },
+        { opacity: 0.92, transform: `translate3d(${(travelX * 0.52).toFixed(1)}px, 6px, 0) rotate(${(exitRot * 0.65).toFixed(2)}deg) scale(0.985)`, offset: 0.45 },
+        { opacity: 0, transform: `translate3d(${travelX.toFixed(1)}px, 18px, 0) rotate(${exitRot}deg) scale(0.95)` }
       ],
-      { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+      { duration: 390, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
     );
     const removeGhost = () => ghost.remove();
     ghostAnim.addEventListener("finish", removeGhost, { once: true });
-    setTimeout(removeGhost, 340);
+    setTimeout(removeGhost, 430);
   }
 
+  // Smoothly glide the incoming card's height so cards below slide seamlessly with zero jump
   smoothResizeCard(cardEl, mutateFn);
 
+  // Incoming card rises smoothly from underneath the stack to full size
   cardEl.getAnimations().forEach((a) => a.cancel());
   cardEl.animate(
     [
-      { opacity: 0.72, transform: "translate3d(0, 12px, 0) scale(0.958)" },
+      { opacity: 0.35, transform: "translate3d(0, 14px, 0) scale(0.945)" },
       { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
     ],
-    { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    { duration: 400, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
   );
 }
 
 function attachHorizontalSwipe(cardEl, onStep) {
   if (!cardEl) return;
   const wrap = cardEl.closest(".faith-deck-wrap");
+  let activePointerId = null;
   let startX = 0;
   let startY = 0;
   let dx = 0;
   let locked = "";
 
-  cardEl.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 1) return;
+  cardEl.addEventListener("pointerdown", (event) => {
+    if (event.button && event.button !== 0) return;
     if (event.target.closest("button, a, input")) return;
-    startX = event.touches[0].clientX;
-    startY = event.touches[0].clientY;
+    activePointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
     dx = 0;
     locked = "";
-  }, { passive: true });
+  });
 
-  cardEl.addEventListener("touchmove", (event) => {
-    if (event.touches.length !== 1 || locked === "v") return;
-    const curDx = event.touches[0].clientX - startX;
-    const curDy = event.touches[0].clientY - startY;
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointerId || locked === "v") return;
+    const curDx = event.clientX - startX;
+    const curDy = event.clientY - startY;
     if (!locked) {
       if (Math.abs(curDy) > 12 && Math.abs(curDy) >= Math.abs(curDx)) {
         locked = "v";
         return;
       }
-      if (Math.abs(curDx) > 14 && Math.abs(curDx) > Math.abs(curDy) * 1.25) {
+      if (Math.abs(curDx) > 12 && Math.abs(curDx) > Math.abs(curDy) * 1.2) {
         locked = "h";
         wrap?.classList.add("is-swiping");
       } else {
@@ -5173,39 +5185,46 @@ function attachHorizontalSwipe(cardEl, onStep) {
     }
     dx = curDx;
     if (!motion.matches) {
-      const clamped = Math.max(-130, Math.min(130, dx));
-      const rot = (clamped * 0.028).toFixed(2);
-      cardEl.style.transform = `translate3d(${(clamped * 0.45).toFixed(1)}px, 0, 0) rotate(${rot}deg)`;
+      const clamped = Math.max(-220, Math.min(220, dx));
+      const tx = clamped * 0.78;
+      const rot = clamped * 0.032;
+      cardEl.style.transform = `translate3d(${tx.toFixed(1)}px, 0, 0) rotate(${rot.toFixed(2)}deg)`;
+      cardDragOffsets.set(cardEl, { x: tx, rot });
     }
-  }, { passive: true });
+  });
 
-  const endSwipe = () => {
+  const endSwipe = (event) => {
+    if (event.pointerId !== activePointerId) return;
     const hadHorizontal = locked === "h";
     const finalDx = dx;
+    activePointerId = null;
     locked = "";
     dx = 0;
     wrap?.classList.remove("is-swiping");
-    if (hadHorizontal && Math.abs(finalDx) >= 44) {
+    if (hadHorizontal && Math.abs(finalDx) >= 48) {
       cardEl.style.transform = "";
       const step = finalDx < 0 ? 1 : -1;
       triggerHaptic();
       onStep(step);
     } else if (hadHorizontal && !motion.matches) {
+      cardDragOffsets.delete(cardEl);
+      const currentTransform = cardEl.style.transform || "none";
+      cardEl.style.transform = "";
       cardEl.animate(
         [
-          { transform: cardEl.style.transform || "none" },
+          { transform: currentTransform },
           { transform: "translate3d(0, 0, 0) rotate(0deg)" }
         ],
-        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
       );
-      cardEl.style.transform = "";
     } else {
+      cardDragOffsets.delete(cardEl);
       cardEl.style.transform = "";
     }
   };
 
-  cardEl.addEventListener("touchend", endSwipe);
-  cardEl.addEventListener("touchcancel", endSwipe);
+  window.addEventListener("pointerup", endSwipe);
+  window.addEventListener("pointercancel", endSwipe);
 }
 
 function toArabicDigits(num) {
