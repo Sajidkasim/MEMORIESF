@@ -1773,11 +1773,10 @@ body.on-home .topbar-actions .icon-button {
 }
 .template-name-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr;
   gap: 8px;
   align-items: center;
 }
-.template-name-row select { width: auto; min-width: 108px; }
 .template-create-actions {
   display: grid;
   gap: 4px;

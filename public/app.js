@@ -2464,13 +2464,15 @@ async function syncWithCloud(full = false) {
       for (const delId of data.deletedScheduleBlockIds ?? []) blockMap.delete(delId);
 
       const tplMap = new Map();
-      const latestTpls = latest.scheduleTemplates ?? [];
+      const latestTpls = (latest.scheduleTemplates ?? []).filter((t) => t.owner === cloudUser.id);
       if (data.incremental) {
         for (const t of latestTpls) tplMap.set(t.id, t);
       } else {
         for (const t of latestTpls) if (!t.updatedAt) tplMap.set(t.id, t);
       }
-      for (const t of data.scheduleTemplates ?? []) tplMap.set(t.id, t);
+      for (const t of data.scheduleTemplates ?? []) {
+        if (t.owner === cloudUser.id) tplMap.set(t.id, t);
+      }
       for (const delId of data.deletedScheduleTemplateIds ?? []) tplMap.delete(delId);
 
       return {
@@ -2963,7 +2965,8 @@ function describeTemplateBlocks(blocks) {
 function renderTemplatesList() {
   const container = $("#templates-list");
   if (!container) return;
-  const templates = state.scheduleTemplates ?? [];
+  const me = currentUserKey();
+  const templates = (state.scheduleTemplates ?? []).filter((t) => t.owner === me);
   container.replaceChildren();
   if (!templates.length) {
     container.append(element("p", "settings-note", "No saved templates yet. Pick your days & hours above and tap Save & apply to week."));
@@ -2975,11 +2978,10 @@ function renderTemplatesList() {
     const info = element("div", "template-row-info");
     const title = element("strong");
     const dot = element("i");
-    dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${tpl.owner === "sajid" ? "--sajid-bar" : tpl.owner === "flaka" ? "--flaka-bar" : "--accent"});`;
+    dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:var(${me === "flaka" ? "--flaka-bar" : "--sajid-bar"});`;
     title.append(dot, document.createTextNode(tpl.name));
 
-    const scopeLabel = tpl.owner === "sajid" ? "Sajid" : tpl.owner === "flaka" ? "Flaka" : "Together";
-    const details = `${scopeLabel} · ${describeTemplateBlocks(tpl.blocks ?? [])}`;
+    const details = describeTemplateBlocks(tpl.blocks ?? []);
     info.append(title, element("small", "", details));
 
     const delBtn = withIcon(element("button", "icon-button"), "trash");
@@ -3005,9 +3007,13 @@ function renderTemplatesList() {
 }
 
 function openTemplatesDialog() {
+  const me = currentUserKey();
+  const who = me === "flaka" ? "Flaka" : "Sajid";
+  $("#templates-heading").textContent = `${who}’s templates`;
+  const sub = $("#templates-subtitle");
+  if (sub) sub.textContent = "Only visible to you. Set your days & hours once, then apply to any week.";
   $("#template-error").textContent = "";
   $("#template-name-input").value = "";
-  $("#template-scope-select").value = currentUserKey();
   selectedTplDays = new Set([0, 1, 2, 3, 4]);
   $("#tpl-start").value = "09:00";
   $("#tpl-end").value = "17:00";
@@ -3630,7 +3636,8 @@ mapDialog.addEventListener("close", () => {
 
 async function applyScheduleTemplate(tplId, weekCount = 1) {
   if (busy) return;
-  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId);
+  const me = currentUserKey();
+  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId && t.owner === me);
   if (!tpl) return;
   const count = Math.max(1, Math.min(8, Number(weekCount) || 1));
   const weekStarts = Array.from({ length: count }, (_, i) => shiftIsoDate(activeWeekStart, i * 7));
@@ -3695,7 +3702,8 @@ async function applyScheduleTemplate(tplId, weekCount = 1) {
 
 async function deleteScheduleTemplate(tplId) {
   if (busy) return;
-  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId);
+  const me = currentUserKey();
+  const tpl = (state.scheduleTemplates ?? []).find((t) => t.id === tplId && t.owner === me);
   if (!tpl || !window.confirm(`Delete template “${tpl.name}”?`)) return;
   setBusy(true);
   try {
@@ -3822,7 +3830,7 @@ $("#template-save-form").addEventListener("submit", async (event) => {
   if (busy) return;
   $("#template-error").textContent = "";
   const name = $("#template-name-input").value.trim();
-  const scope = $("#template-scope-select").value;
+  const scope = currentUserKey();
   const days = [...selectedTplDays].sort((a, b) => a - b);
   if (!name) {
     $("#template-error").textContent = "Give this template a name (e.g. Mon–Fri 9–5).";
@@ -3850,19 +3858,19 @@ $("#tpl-copy-week-btn").addEventListener("click", async () => {
   if (busy) return;
   $("#template-error").textContent = "";
   const name = $("#template-name-input").value.trim() || `Week (${formatWeekRange(activeWeekStart)})`;
-  const scope = $("#template-scope-select").value;
+  const scope = currentUserKey();
   const sourceBlocks = weekBlocksFor(activeWeekStart)
-    .filter((b) => !b.masked && (scope === "both" || b.owner === scope))
+    .filter((b) => !b.masked && b.owner === scope)
     .map((b) => ({
       dayOfWeek: b.dayOfWeek,
       startMin: b.startMin,
       endMin: b.endMin,
-      owner: b.owner,
+      owner: scope,
       title: b.title,
       isPrivate: Boolean(b.isPrivate)
     }));
   if (!sourceBlocks.length) {
-    $("#template-error").textContent = `No ${scope === "both" ? "" : `${scope === "sajid" ? "Sajid" : "Flaka"} `}blocks in this week yet to copy.`;
+    $("#template-error").textContent = "No shifts of yours in this week yet to copy.";
     return;
   }
   await saveAndMaybeApplyTemplate(name, scope, sourceBlocks, false);
