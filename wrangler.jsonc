@@ -26,5 +26,8 @@
       "binding": "PHOTOS",
       "bucket_name": "memories-sf-photos"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  }
 }

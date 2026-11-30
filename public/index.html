@@ -6,20 +6,20 @@
   <meta name="theme-color" content="#181116">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Ever Since">
-  <meta name="description" content="Ever Since — a private memory vault for Sajid and Flaka since 2013.">
-  <link rel="manifest" href="manifest.webmanifest?v=2">
-  <link rel="icon" href="assets/icon-light-180.png?v=2" type="image/png" media="(prefers-color-scheme: light)">
-  <link rel="icon" href="assets/icon-dark-180.png?v=2" type="image/png" media="(prefers-color-scheme: dark)">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-light-180.png?v=2" media="(prefers-color-scheme: light)">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-dark-180.png?v=2" media="(prefers-color-scheme: dark)">
-  <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=2">
+  <meta name="apple-mobile-web-app-title" content="Our Days">
+  <meta name="description" content="Our Days — a private memory vault for Sajid and Flaka since 2013.">
+  <link rel="manifest" href="manifest.webmanifest?v=3">
+  <link rel="icon" href="assets/icon-light-180.png?v=3" type="image/png" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="assets/icon-dark-180.png?v=3" type="image/png" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-light-180.png?v=3" media="(prefers-color-scheme: light)">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-dark-180.png?v=3" media="(prefers-color-scheme: dark)">
+  <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="styles.css?v=20261130a">
-  <title>Ever Since</title>
+  <title>Our Days</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
   <script src="app.js?v=20261130a" defer></script>
@@ -28,8 +28,8 @@
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
     <div id="entrance-backdrop" class="entrance-backdrop" aria-hidden="true"></div>
     <form id="entrance-form" class="entrance-card">
-      <span class="entrance-mark"><img class="sf-logo-img" src="assets/icon-dark-180.png?v=2" alt="SF logo"></span>
-      <h1 id="entrance-title">Ever Since</h1>
+      <span class="entrance-mark"><img class="sf-logo-img" src="assets/icon-dark-180.png?v=3" alt="Our Days SF logo"></span>
+      <h1 id="entrance-title">Our Days</h1>
       <p>Sajid &amp; Flaka · Since <time id="entrance-since"></time></p>
       <div id="entrance-who" class="memory-filters entrance-modes" role="group" aria-label="Who is signing in?" hidden>
         <span class="sliding-pill" aria-hidden="true"></span>
@@ -55,15 +55,20 @@
 
   <div class="app-shell" id="app-shell" hidden inert>
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Ever Since home">
-        <span class="brand-icon"><img class="sf-logo-img" src="assets/icon-dark-180.png?v=2" alt=""></span>
+      <a class="brand" href="#" aria-label="Our Days home">
+        <span class="brand-icon"><img class="sf-logo-img" src="assets/icon-dark-180.png?v=3" alt=""></span>
         <span class="brand-copy">
-          <strong>Ever Since</strong>
+          <strong>Our Days</strong>
           <small>Sajid &amp; Flaka</small>
         </span>
       </a>
       <div class="topbar-actions">
+        <span id="offline-pill" class="offline-pill" role="status" aria-live="polite" hidden>Offline</span>
         <button id="search-trigger" class="icon-button" type="button" data-open="search" aria-label="Search memories" data-icon="search"></button>
+        <button id="activity-trigger" class="icon-button has-badge" type="button" data-open="activity" aria-label="New memories notifications">
+          <span data-icon="bell"></span>
+          <span id="activity-badge" class="icon-badge" hidden></span>
+        </button>
         <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch theme" data-icon="moon"></button>
         <button id="settings-trigger" class="icon-button" type="button" data-open="settings" aria-label="Vault controls" data-icon="settings"></button>
       </div>
@@ -97,7 +102,7 @@
               <span class="since-spark" aria-hidden="true">✦</span>
               <span class="since-line" aria-hidden="true"></span>
             </p>
-            <div class="heart-score" id="heart-score" aria-label="Love hearts sent">
+            <button type="button" class="heart-score" id="heart-score" aria-label="Love hearts sent today, tap for scoreboard" title="Today’s hearts · tap for scoreboard">
               <span class="heart-score-side is-sajid" id="heart-side-sajid">
                 <span class="initial-ring is-sajid" aria-label="Sajid">S</span>
                 <strong id="heart-count-sajid">0</strong>
@@ -109,10 +114,12 @@
                 <strong id="heart-count-flaka">0</strong>
                 <span class="initial-ring is-flaka" aria-label="Flaka">F</span>
               </span>
-            </div>
+            </button>
+            <button type="button" id="heart-streak-pill" class="heart-streak-pill" hidden></button>
           </div>
 
           <div class="hero-footer">
+            <button type="button" id="home-throwback" class="home-throwback" hidden></button>
             <button type="button" id="home-photo-pill" class="home-photo-pill" hidden>
               <span id="home-photo-caption" class="home-photo-caption"></span>
               <span id="home-photo-date" class="home-photo-date"></span>
@@ -159,6 +166,14 @@
         </div>
 
         <div id="year-chapters" class="year-chapters" role="region" aria-label="Swipe between years" tabindex="0"></div>
+
+        <div id="year-scrubber-dock" class="year-scrubber-dock" aria-label="Slide through years">
+          <div id="year-scrub-bubble" class="year-scrub-bubble" aria-hidden="true" hidden>
+            <strong id="year-scrub-bubble-year">2026</strong>
+            <small id="year-scrub-bubble-count"></small>
+          </div>
+          <div id="year-strip" class="year-strip" role="tablist" aria-label="Jump or slide to year"></div>
+        </div>
       </section>
 
       <section id="week" class="week-page" aria-labelledby="week-title" hidden>
@@ -171,9 +186,12 @@
             </button>
             <button class="icon-button" type="button" data-week-step="1" aria-label="Next week" data-icon="chevron-right"></button>
           </div>
-          <button type="button" class="subtle week-tpl-btn" data-open="templates">
-            <span data-icon="template"></span> Templates
-          </button>
+          <div class="week-head-actions">
+            <button type="button" id="week-select-btn" class="icon-button week-select-btn" aria-label="Select multiple events to delete" title="Select events to delete" data-icon="trash" hidden></button>
+            <button type="button" class="subtle week-tpl-btn" data-open="templates">
+              <span data-icon="template"></span> Templates
+            </button>
+          </div>
         </header>
 
         <div class="week-filter-bar">
@@ -183,6 +201,15 @@
             <button type="button" data-week-filter="sajid" aria-pressed="false">Sajid</button>
             <button type="button" data-week-filter="flaka" aria-pressed="false">Flaka</button>
             <button type="button" data-week-filter="free" aria-pressed="false">Free</button>
+          </div>
+        </div>
+
+        <div id="week-select-bar" class="week-select-bar" hidden>
+          <span id="week-select-count" class="week-select-count">0 selected</span>
+          <div class="week-select-actions">
+            <button type="button" id="week-select-all" class="subtle">Select all</button>
+            <button type="button" id="week-delete-selected" class="primary week-delete-btn" disabled>Delete</button>
+            <button type="button" id="week-select-done" class="text-button">Done</button>
           </div>
         </div>
 
@@ -204,6 +231,273 @@
           </div>
         </div>
       </section>
+
+      <section id="faith" class="faith-page" aria-labelledby="faith-title" hidden>
+        <header class="faith-head">
+          <h1 id="faith-title" class="sr-only" tabindex="-1">Faith</h1>
+          <div class="memory-filters faith-tabs" id="faith-tabs" role="tablist" aria-label="Faith sections">
+            <span class="sliding-pill" aria-hidden="true"></span>
+            <button type="button" id="faith-tab-today" role="tab" data-faith-tab="today" aria-controls="faith-today-panel" aria-selected="true" aria-pressed="true">Today</button>
+            <button type="button" id="faith-tab-prayers" role="tab" data-faith-tab="prayers" aria-controls="faith-prayers-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Prayers</button>
+            <button type="button" id="faith-tab-explore" role="tab" data-faith-tab="explore" aria-controls="faith-explore-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Explore</button>
+            <button type="button" id="faith-tab-saved" role="tab" data-faith-tab="saved" aria-controls="faith-saved-panel" aria-selected="false" aria-pressed="false" tabindex="-1">Saved</button>
+          </div>
+        </header>
+
+        <div class="faith-scroll" id="faith-scroll">
+          <div class="faith-inner">
+            <div id="faith-today-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-today">
+              <div id="faith-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s ayah">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic"></div>
+                <div class="skeleton-line is-arabic-sm"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="faith-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <span class="faith-error-icon" data-icon="faith"></span>
+                <h2 class="faith-error-title">Couldn’t load today’s ayah</h2>
+                <p id="faith-error-text" class="faith-error-text">Please check your connection and try again, or spend a few minutes in Explore.</p>
+                <div class="faith-error-actions">
+                  <button type="button" id="faith-retry-btn" class="primary">Try again</button>
+                  <button type="button" id="faith-error-explore-btn" class="subtle">Open Explore</button>
+                </div>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="ayah-card" class="ayah-card swipe-faith-card" aria-labelledby="ayah-reference" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="ayah-theme-badge" class="ayah-theme-badge"></span>
+                      <button type="button" id="ayah-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse ayahs">
+                      <button type="button" class="icon-button faith-pager-btn" data-ayah-step="-1" aria-label="Previous ayah" data-icon="chevron-left"></button>
+                      <span id="ayah-reference" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-ayah-step="1" aria-label="Next ayah" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <p id="ayah-arabic" class="ayah-arabic" dir="rtl" lang="ar"></p>
+
+                  <p id="ayah-transliteration" class="ayah-transliteration" hidden></p>
+
+                  <p id="ayah-translation" class="ayah-translation"></p>
+                  <div class="ayah-credit-row">
+                    <p id="ayah-credit" class="ayah-credit"></p>
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Ayah tools">
+                    <button type="button" id="ayah-audio-btn" class="subtle ayah-tool-btn" hidden>
+                      <span id="ayah-audio-icon" data-icon="play"></span>
+                      <span id="ayah-audio-label">Listen</span>
+                    </button>
+                    <button type="button" id="ayah-translit-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Pronunciation</button>
+                    <button type="button" id="ayah-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="ayah-save-icon" data-icon="bookmark"></span>
+                      <span id="ayah-save-label">Save</span>
+                    </button>
+                    <button type="button" id="ayah-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                  </div>
+
+                  <div class="ayah-footer">
+                    <button type="button" id="ayah-surah-btn" class="primary btn-shine ayah-quran-link">
+                      <span>Read full surah</span>
+                      <span data-icon="arrow-right"></span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Daily Dua Card (Swipeable Deck — Above Hadith) -->
+              <div id="dua-daily-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s dua">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="dua-daily-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <h2 class="faith-error-title">Couldn’t load today’s dua</h2>
+                <button type="button" id="dua-daily-retry-btn" class="subtle">Try again</button>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="dua-daily-card" class="ayah-card faith-sub-card swipe-faith-card" aria-labelledby="dua-daily-title" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="dua-daily-badge" class="ayah-theme-badge">Dua of the day</span>
+                      <button type="button" id="dua-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse duas">
+                      <button type="button" class="icon-button faith-pager-btn" data-dua-step="-1" aria-label="Previous dua" data-icon="chevron-left"></button>
+                      <span id="dua-daily-counter" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-dua-step="1" aria-label="Next dua" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <div class="dua-daily-title-row">
+                    <h2 id="dua-daily-title" class="dua-daily-title"></h2>
+                    <span id="dua-daily-repeat" class="dua-repeat-pill" hidden></span>
+                  </div>
+                  <p id="dua-daily-arabic" class="guide-arabic" dir="rtl" lang="ar"></p>
+                  <p id="dua-daily-translit" class="ayah-transliteration" hidden></p>
+                  <p id="dua-daily-meaning" class="ayah-translation"></p>
+                  <div class="ayah-credit-row">
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Dua tools">
+                    <button type="button" id="dua-daily-translit-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Pronunciation</button>
+                    <button type="button" id="dua-daily-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="dua-daily-save-icon" data-icon="bookmark"></span>
+                      <span id="dua-daily-save-label">Save</span>
+                    </button>
+                    <button type="button" id="dua-daily-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                    <button type="button" id="dua-daily-all-btn" class="subtle ayah-tool-btn">
+                      <span>All duas</span>
+                      <span data-icon="arrow-right"></span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Daily Hadith Card (Swipeable Deck — Compact with Smooth Expand) -->
+              <div id="hadith-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading today’s hadith">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line is-med"></div>
+              </div>
+
+              <div id="hadith-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <h2 class="faith-error-title">Couldn’t load today’s hadith</h2>
+                <button type="button" id="hadith-retry-btn" class="subtle">Try again</button>
+              </div>
+
+              <div class="faith-deck-wrap">
+                <div class="faith-deck-shadow is-back" aria-hidden="true"></div>
+                <div class="faith-deck-shadow is-mid" aria-hidden="true"></div>
+                <article id="hadith-card" class="ayah-card faith-sub-card swipe-faith-card" aria-labelledby="hadith-heading" hidden>
+                  <div class="ayah-card-top">
+                    <div class="faith-card-badges">
+                      <span id="hadith-heading" class="ayah-theme-badge">Hadith of the day</span>
+                      <button type="button" id="hadith-today-reset" class="mini-preset" hidden>Back to today</button>
+                    </div>
+                    <div class="faith-card-pager" aria-label="Browse hadiths">
+                      <button type="button" class="icon-button faith-pager-btn" data-hadith-step="-1" aria-label="Previous hadith" data-icon="chevron-left"></button>
+                      <span id="hadith-counter" class="ayah-reference"></span>
+                      <button type="button" class="icon-button faith-pager-btn" data-hadith-step="1" aria-label="Next hadith" data-icon="chevron-right"></button>
+                    </div>
+                  </div>
+
+                  <p id="hadith-arabic" class="guide-arabic" dir="rtl" lang="ar" hidden></p>
+                  <p id="hadith-text" class="hadith-text"></p>
+                  <div class="ayah-credit-row">
+                    <p id="hadith-ref" class="ayah-credit"></p>
+                    <span class="swipe-hint">Swipe card for more</span>
+                  </div>
+
+                  <div class="ayah-controls" role="group" aria-label="Hadith tools">
+                    <button type="button" id="hadith-arabic-btn" class="subtle ayah-tool-btn" aria-pressed="false" hidden>Arabic</button>
+                    <button type="button" id="hadith-save-btn" class="subtle ayah-tool-btn" aria-pressed="false">
+                      <span id="hadith-save-icon" data-icon="bookmark"></span>
+                      <span id="hadith-save-label">Save</span>
+                    </button>
+                    <button type="button" id="hadith-copy-btn" class="subtle ayah-tool-btn">
+                      <span data-icon="copy"></span>
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <div id="faith-prayers-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-prayers" hidden>
+              <div id="prayers-loading" class="ayah-card ayah-skeleton" aria-live="polite" aria-label="Loading Quwwatul Islam prayer times">
+                <div class="skeleton-line is-short"></div>
+                <div class="skeleton-line is-arabic-sm"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+              </div>
+
+              <div id="prayers-error-box" class="ayah-card faith-error-card" role="alert" hidden>
+                <span class="faith-error-icon" data-icon="faith"></span>
+                <h2 class="faith-error-title">Couldn’t load prayer times</h2>
+                <p class="faith-error-text">Unable to reach today’s Quwwatul Islam Preston timetable right now.</p>
+                <button type="button" id="prayers-retry-btn" class="primary">Try again</button>
+              </div>
+
+              <div id="prayers-content" class="faith-inner" hidden>
+                <article class="ayah-card prayer-hero-card">
+                  <div class="ayah-card-top">
+                    <span class="ayah-theme-badge">Quwwatul Islam · Preston</span>
+                    <span id="prayer-hijri" class="ayah-reference"></span>
+                  </div>
+                  <div class="prayer-next-wrap">
+                    <small id="prayer-next-label" class="prayer-next-label">Next Jama’ah</small>
+                    <strong id="prayer-next-name" class="prayer-next-name">Fajr · 7:15 AM</strong>
+                    <span id="prayer-next-countdown" class="prayer-next-countdown"></span>
+                  </div>
+                </article>
+
+                <section class="prayer-table-card" aria-label="Daily prayer timetable">
+                  <div class="prayer-table-head">
+                    <span>Prayer</span>
+                    <span>Begins</span>
+                    <span>Jama’ah</span>
+                  </div>
+                  <div id="prayer-rows" class="prayer-rows"></div>
+                </section>
+
+                <section class="prayer-jumuah-card" aria-label="Friday Jumu’ah times">
+                  <div class="prayer-jumuah-title">
+                    <strong>Jumu’ah (Friday)</strong>
+                    <small>Quwwatul Islam Masjid, Preston</small>
+                  </div>
+                  <div class="prayer-jumuah-times">
+                    <div>
+                      <small>Khutbah</small>
+                      <strong id="prayer-jumuah-khutbah">12:40 PM</strong>
+                    </div>
+                    <div>
+                      <small>Salah</small>
+                      <strong id="prayer-jumuah-salah">1:00 PM</strong>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            <div id="faith-explore-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-explore" hidden>
+              <p class="faith-explore-intro">Read, listen, and practise right here at our own pace.</p>
+              <div id="faith-explore-grid" class="faith-explore-grid"></div>
+            </div>
+
+            <div id="faith-saved-panel" class="faith-panel" role="tabpanel" aria-labelledby="faith-tab-saved" hidden>
+              <div class="saved-filter-bar" role="group" aria-label="Filter saved items">
+                <button type="button" class="chip" data-saved-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="chip" data-saved-filter="ayah" aria-pressed="false">Ayahs</button>
+                <button type="button" class="chip" data-saved-filter="dua" aria-pressed="false">Duas</button>
+                <button type="button" class="chip" data-saved-filter="hadith" aria-pressed="false">Hadiths</button>
+              </div>
+              <div id="faith-saved-list" class="faith-inner"></div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <nav class="floating-tabbar" id="floating-tabbar" aria-label="Primary navigation">
@@ -213,6 +507,7 @@
         <button type="button" class="tab-item" data-nav="memories" aria-pressed="false"><span data-icon="layers"></span><span>Timeline</span></button>
         <button type="button" class="tab-item" data-nav="week" aria-pressed="false"><span data-icon="calendar"></span><span>Week</span></button>
         <button type="button" class="tab-item" data-nav="map" aria-pressed="false"><span data-icon="pin"></span><span>Places</span></button>
+        <button type="button" class="tab-item" data-nav="faith" aria-pressed="false"><span data-icon="faith"></span><span>Faith</span></button>
       </div>
       <button class="primary fab-add btn-shine" id="fab-add" type="button" data-action="add" aria-label="Add">
         <span data-icon="plus"></span>
@@ -234,6 +529,30 @@
         </div>
       </header>
       <div id="year-grid" class="year-grid"></div>
+    </div>
+  </dialog>
+
+  <dialog id="activity-dialog" class="sheet activity-sheet" tabindex="-1" aria-labelledby="activity-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="activity-heading">New memories</h2>
+          <p id="activity-subtitle" class="sheet-subtitle">Recent updates from Sajid &amp; Flaka</p>
+        </div>
+        <div class="sheet-head-actions">
+          <button type="button" id="clear-activity-btn" class="subtle">Clear</button>
+          <button type="button" data-close class="icon-button" aria-label="Close notifications" data-icon="close"></button>
+        </div>
+      </header>
+      <div class="activity-body">
+        <div class="search-chips" role="group" aria-label="Filter notifications by author">
+          <button type="button" class="chip" data-activity-filter="all" aria-pressed="true">Both</button>
+          <button type="button" class="chip" data-activity-filter="sajid" aria-pressed="false">Sajid</button>
+          <button type="button" class="chip" data-activity-filter="flaka" aria-pressed="false">Flaka</button>
+        </div>
+        <div id="activity-list" class="place-list"></div>
+      </div>
     </div>
   </dialog>
 
@@ -265,6 +584,14 @@
       <div class="sheet-grabber" aria-hidden="true"><span></span></div>
       <header class="sheet-head"><h2 id="map-heading">Our places</h2><button type="button" data-close class="icon-button" aria-label="Close map" data-icon="close"></button></header>
       <div class="map-body">
+        <form id="map-search-form" class="map-search-bar" autocomplete="off">
+          <div class="map-search-wrap">
+            <span data-icon="search"></span>
+            <input id="map-search-input" type="search" placeholder="Type any area, park, street or town…" autocomplete="off">
+            <button type="submit" id="map-search-go" class="subtle">Go</button>
+          </div>
+          <div id="map-search-suggestions" class="place-suggestions" hidden></div>
+        </form>
         <div class="map-stage" id="map-stage">
           <div id="leaflet-map" class="leaflet-art-map" aria-label="Interactive memory map"></div>
           <svg id="places-map" class="offline-map-fallback" viewBox="0 0 720 360" aria-hidden="true"><path id="land-shape"></path><path id="map-route"></path></svg>
@@ -337,8 +664,15 @@
         <p id="letter-intro" class="settings-note" hidden>A little piece of our story, in your own words.</p>
         <div id="photo-section" class="photo-section">
           <div id="photo-list" class="photo-list"></div>
-          <p id="photo-cover-hint" class="settings-note" hidden>Tap any photo to make it the cover.</p>
-          <label class="photo-picker"><span data-icon="image"></span> Add photos (up to 6)<input id="photos" type="file" accept="image/*" multiple></label>
+          <div id="photo-caption-bar" class="photo-caption-bar" hidden>
+            <div class="photo-caption-head">
+              <span id="photo-caption-label" class="field-caption">Cover photo caption</span>
+              <button type="button" id="make-cover-photo-btn" class="mini-preset" hidden>Set as cover</button>
+            </div>
+            <input id="photo-caption-input" type="text" maxlength="180" placeholder="Add a short caption for this photo (optional)">
+          </div>
+          <p id="photo-cover-hint" class="settings-note" hidden>Tap any photo to add a caption or make it the cover.</p>
+          <label class="photo-picker"><span data-icon="image"></span> <span id="photo-picker-label">Add photos (up to 6)</span><input id="photos" type="file" accept="image/*" multiple></label>
           <div id="exif-suggestion" class="exif-suggestion" hidden>
             <span id="exif-suggestion-text"></span>
             <button type="button" id="apply-exif-date" class="subtle">Use date</button>
@@ -368,10 +702,13 @@
               <input id="memory-milestone" type="checkbox">
               <span><strong>Mark as a milestone</strong><small>Highlights big moments in Search &amp; Year Index</small></span>
             </label>
-            <label>Place <span class="optional">optional</span>
-              <div class="place-input-row">
-                <input id="memory-place" list="known-places" maxlength="100" placeholder="e.g. Avenham Park, Preston"><datalist id="known-places"></datalist>
-                <button type="button" id="lookup-place-btn" class="subtle" title="Find exact pin on map"><span data-icon="pin"></span> Pin</button>
+            <label>Place <span class="optional">optional</span> <span id="place-pin-status" class="place-pin-status" hidden>Pinned ✓</span>
+              <div class="place-autocomplete">
+                <div class="place-input-row">
+                  <input id="memory-place" maxlength="100" autocomplete="off" placeholder="Type any area, park, or town (e.g. Lytham, Moor Park)"><datalist id="known-places"></datalist>
+                  <button type="button" id="lookup-place-btn" class="subtle" title="Find exact pin on map"><span data-icon="pin"></span> Pin</button>
+                </div>
+                <div id="place-suggestions" class="place-suggestions" hidden></div>
               </div>
             </label>
             <details id="coordinate-fields" class="coordinate-fields">
@@ -414,12 +751,15 @@
             <button type="button" id="sync-now-btn" class="subtle">Sync</button>
           </div>
           <div class="cloud-box-actions">
+            <button type="button" id="push-toggle-btn" class="subtle" hidden><span data-icon="bell"></span> <span id="push-toggle-label">Enable iPhone notifications</span></button>
+            <button type="button" id="push-test-btn" class="text-button push-test-btn" hidden>Send test notification</button>
+            <p id="push-help-note" class="settings-note" hidden></p>
             <button type="button" id="add-passkey-btn" class="subtle"><span data-icon="key"></span> Add Face ID / Passkey</button>
             <button type="button" id="upload-local-btn" class="subtle" hidden>Upload local memories to cloud</button>
           </div>
         </section>
 
-        <div class="cover-setting">
+        <div id="cover-setting-box" class="cover-setting" data-admin-only>
           <div id="cover-preview" class="cover-preview"></div>
           <div class="cover-setting-controls">
             <strong>Home background</strong>
@@ -432,15 +772,16 @@
         </div>
 
         <div class="settings-group" aria-label="Vault tools">
+          <button type="button" id="open-trash-btn" class="settings-row" hidden><span data-icon="trash"></span><span>Recently deleted (30 days)</span></button>
           <button type="button" id="export-ics" class="settings-row"><span data-icon="calendar"></span><span>Add anniversary to Apple Calendar</span></button>
           <button type="button" id="export-backup" class="settings-row"><span data-icon="download"></span><span>Export vault backup (.json)</span></button>
-          <label class="settings-row cover-upload"><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
+          <label id="restore-backup-row" class="settings-row cover-upload" data-admin-only><span data-icon="upload"></span><span>Restore from backup (.json)</span><input id="import-backup-input" type="file" accept="application/json,.json"></label>
         </div>
 
         <div class="settings-links">
           <button type="button" id="lock-vault-btn" class="text-button" data-action="lock">Lock vault</button>
           <button type="button" id="cloud-logout-btn" class="text-button" hidden>Lock &amp; sign out</button>
-          <button id="clear-samples" class="text-button danger" type="button">Remove samples</button>
+          <button id="clear-samples" class="text-button danger" type="button" data-admin-only>Remove samples</button>
         </div>
         <p class="inline-error" id="settings-error" role="alert"></p>
       </div>
@@ -570,6 +911,53 @@
 
         <div id="templates-list" class="templates-list"></div>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="hearts-dialog" class="sheet hearts-sheet" tabindex="-1" aria-labelledby="hearts-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="hearts-heading">Daily hearts</h2>
+          <p id="hearts-subtitle" class="sheet-subtitle">Resets at midnight UK time · tap anywhere on Home to send love</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close heart history" data-icon="close"></button>
+      </header>
+      <div class="hearts-body">
+        <div id="hearts-summary-grid" class="hearts-summary-grid"></div>
+        <div id="hearts-history-list" class="hearts-history-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="trash-dialog" class="sheet trash-sheet" tabindex="-1" aria-labelledby="trash-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="trash-heading">Recently deleted</h2>
+          <p class="sheet-subtitle">Deleted memories stay recoverable for 30 days</p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close recently deleted" data-icon="close"></button>
+      </header>
+      <div class="trash-body">
+        <div id="trash-list" class="place-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="faith-guide-dialog" class="sheet faith-guide-sheet" tabindex="-1" aria-labelledby="faith-guide-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="faith-guide-heading">Faith</h2>
+          <p id="faith-guide-subtitle" class="sheet-subtitle"></p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close guide" data-icon="close"></button>
+      </header>
+      <div id="faith-guide-body" class="faith-guide-body"></div>
     </div>
   </dialog>
 

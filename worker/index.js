@@ -8,13 +8,187 @@ const SESSION_COOKIE = "memories_sf_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const RATE_LIMIT_MAX_FAILURES = 10;
 const MAX_JSON_BYTES = 256 * 1024;
 const MAX_FULL_PHOTO_BYTES = 5 * 1024 * 1024;
 const MAX_THUMB_PHOTO_BYTES = 1 * 1024 * 1024;
 const VALID_USERS = new Set(["sajid", "flaka"]);
 const VALID_SCHEDULE_OWNERS = new Set(["sajid", "flaka", "both"]);
+const UK_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+
+function ukDayKey(input = new Date()) {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "";
+  return UK_DATE_FMT.format(d);
+}
+
+async function readTodayHearts(env, todayKey = ukDayKey()) {
+  const hearts = { sajid: 0, flaka: 0 };
+  const hRes = await env.DB.prepare("SELECT user_id, count, updated_at FROM heart_taps").all();
+  for (const row of hRes.results ?? []) {
+    if ((row.user_id === "sajid" || row.user_id === "flaka") && ukDayKey(row.updated_at) === todayKey) {
+      hearts[row.user_id] = Number(row.count) || 0;
+    }
+  }
+  return hearts;
+}
+
+function shiftDayKey(dayKey, deltaDays) {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+async function readHeartStats(env, todayKey = ukDayKey()) {
+  const stats = { sajidWins: 0, flakaWins: 0, ties: 0, streakDays: 0, recentDays: [] };
+  try {
+    const res = await env.DB.prepare(
+      "SELECT day_key, sajid, flaka FROM heart_history ORDER BY day_key DESC LIMIT 90"
+    ).all();
+    const rows = res.results ?? [];
+    const activeDays = new Set();
+    for (const r of rows) {
+      const s = Number(r.sajid) || 0;
+      const f = Number(r.flaka) || 0;
+      if (s > 0 || f > 0) activeDays.add(r.day_key);
+      if (r.day_key < todayKey && (s > 0 || f > 0)) {
+        if (s > f) stats.sajidWins += 1;
+        else if (f > s) stats.flakaWins += 1;
+        else stats.ties += 1;
+      }
+      if (stats.recentDays.length < 14 && (s > 0 || f > 0)) {
+        stats.recentDays.push({ day: r.day_key, sajid: s, flaka: f });
+      }
+    }
+    let cursor = activeDays.has(todayKey) ? todayKey : shiftDayKey(todayKey, -1);
+    while (activeDays.has(cursor)) {
+      stats.streakDays += 1;
+      cursor = shiftDayKey(cursor, -1);
+    }
+  } catch {
+    // heart_history table not migrated yet on a fresh preview DB
+  }
+  return stats;
+}
+
+/* ------------------------------------------------------------------
+   Zero-Dependency Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256)
+------------------------------------------------------------------ */
+
+function concatBytes(...arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrays) {
+    out.set(a, off);
+    off += a.length;
+  }
+  return out;
+}
+
+async function hmacSha256(keyBytes, dataBytes) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, dataBytes));
+}
+
+async function hkdfExpandSingle(prk, info, length) {
+  const out = await hmacSha256(prk, concatBytes(info, new Uint8Array([1])));
+  return out.slice(0, length);
+}
+
+async function encryptWebPushPayload(plaintextStr, p256dhB64, authB64) {
+  const uaPublic = base64UrlToBytes(p256dhB64);
+  const authSecret = base64UrlToBytes(authB64);
+  const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, ephemeral.privateKey, 256));
+
+  const enc = new TextEncoder();
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const keyInfo = concatBytes(enc.encode("WebPush: info\0"), uaPublic, asPublic);
+  const ikm = await hkdfExpandSingle(prkKey, keyInfo, 32);
+
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const prk = await hmacSha256(salt, ikm);
+  const cek = await hkdfExpandSingle(prk, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdfExpandSingle(prk, enc.encode("Content-Encoding: nonce\0"), 12);
+
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const padded = concatBytes(enc.encode(plaintextStr), new Uint8Array([2]));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, padded));
+
+  const rsBuf = new Uint8Array(4);
+  new DataView(rsBuf.buffer).setUint32(0, 4096, false);
+  const header = concatBytes(salt, rsBuf, new Uint8Array([asPublic.length]), asPublic);
+  return concatBytes(header, ciphertext);
+}
+
+async function createVapidAuthHeader(endpoint, env) {
+  const enc = new TextEncoder();
+  const headerB64 = bytesToBase64Url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: "mailto:sajid2k15@gmail.com"
+  })));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const privJwk = JSON.parse(env.VAPID_PRIVATE_JWK);
+  const privKey = await crypto.subtle.importKey(
+    "jwk",
+    privJwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privKey, enc.encode(signingInput)));
+  const jwt = `${signingInput}.${bytesToBase64Url(sig)}`;
+  return `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`;
+}
+
+async function sendWebPushToUser(env, targetUserId, payloadObj) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) return { sent: 0 };
+  let rows = [];
+  try {
+    const res = await env.DB.prepare(
+      "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?"
+    ).bind(targetUserId).all();
+    rows = res.results ?? [];
+  } catch {
+    return { sent: 0 };
+  }
+  if (!rows.length) return { sent: 0 };
+  const bodyStr = JSON.stringify(payloadObj);
+  let sent = 0;
+  for (const sub of rows) {
+    try {
+      const [encrypted, authHeader] = await Promise.all([
+        encryptWebPushPayload(bodyStr, sub.p256dh, sub.auth),
+        createVapidAuthHeader(sub.endpoint, env)
+      ]);
+      const res = await fetch(sub.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: authHeader,
+          "Content-Encoding": "aes128gcm",
+          "Content-Type": "application/octet-stream",
+          TTL: "86400",
+          Urgency: "normal"
+        },
+        body: encrypted
+      });
+      if (res.status === 404 || res.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(sub.endpoint).run();
+      } else if (res.ok) {
+        sent += 1;
+      }
+    } catch (err) {
+      console.error(JSON.stringify({ event: "push_error", targetUserId, error: String(err) }));
+    }
+  }
+  return { sent };
+}
 
 /* ------------------------------------------------------------------
    Encoding, Crypto & Cookie Helpers
@@ -366,6 +540,11 @@ async function verifyInviteToken(env, token) {
 function serializeMemoryRow(row) {
   let photos = [];
   try { photos = JSON.parse(row.photos_json || "[]"); } catch {}
+  let captions = {};
+  try {
+    const parsed = JSON.parse(row.captions_json || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) captions = parsed;
+  } catch {}
   const date = row.date_mode === "day"
     ? { mode: "day", value: row.date_value }
     : row.date_mode === "month"
@@ -391,10 +570,12 @@ function serializeMemoryRow(row) {
     date,
     author: row.author,
     photos,
+    captions,
     place,
     milestone: Boolean(row.milestone),
     partnerNote,
     sample: false,
+    createdAt: row.created_at,
     updatedAt: row.updated_at
   };
 }
@@ -430,6 +611,15 @@ function validateMemoryPayload(body, id) {
   const photos = Array.isArray(body.photos)
     ? body.photos.filter((p) => typeof p === "string" && p.length < 160).slice(0, 6)
     : [];
+  const captions = {};
+  if (body.captions && typeof body.captions === "object" && !Array.isArray(body.captions)) {
+    const allowedRefs = new Set(photos);
+    for (const [ref, text] of Object.entries(body.captions)) {
+      if (!allowedRefs.has(ref)) continue;
+      const clean = String(text || "").trim().slice(0, 180);
+      if (clean) captions[ref] = clean;
+    }
+  }
 
   const placeName = body.place?.name ? String(body.place.name).trim().slice(0, 100) : null;
   const placeLat = Number.isFinite(body.place?.lat) ? Number(body.place.lat) : null;
@@ -456,7 +646,8 @@ function validateMemoryPayload(body, id) {
     milestone,
     partner_note_author: partnerNoteAuthor,
     partner_note_text: partnerNoteText,
-    photos_json: JSON.stringify(photos)
+    photos_json: JSON.stringify(photos),
+    captions_json: JSON.stringify(captions)
   };
 }
 
@@ -555,7 +746,7 @@ function validateScheduleTemplate(body, id, forcedOwner = null) {
    API Router
 ------------------------------------------------------------------ */
 
-async function handleApi(request, env, url) {
+async function handleApi(request, env, url, ctx) {
   const path = url.pathname;
   const method = request.method;
 
@@ -597,14 +788,6 @@ async function handleApi(request, env, url) {
     const userId = String(body.userId || "").toLowerCase();
     if (!VALID_USERS.has(userId)) throw new ResponseError(400, "Choose Sajid or Flaka");
 
-    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
-    const now = Date.now();
-    const attempt = await env.DB.prepare("SELECT failures, window_start FROM auth_attempts WHERE ip = ?").bind(clientIp).first();
-    const inWindow = attempt && (now - new Date(attempt.window_start).getTime()) < RATE_LIMIT_WINDOW_MS;
-    if (inWindow && attempt.failures >= RATE_LIMIT_MAX_FAILURES) {
-      throw new ResponseError(429, "Too many tries. Please wait 15 minutes and try again.");
-    }
-
     const settingsRow = await env.DB.prepare("SELECT anniversary FROM vault_settings WHERE id = 1").first();
     const saved = settingsRow?.anniversary || "2013-12-06";
     const [year, month, day] = saved.split("-");
@@ -615,15 +798,9 @@ async function handleApi(request, env, url) {
     const expectedBytes = await sha256Bytes(expectedCode);
     const inputBytes = await sha256Bytes(rawInput === saved ? expectedCode : digits);
     if (!equalBytes(expectedBytes, inputBytes)) {
-      const nextFailures = inWindow ? attempt.failures + 1 : 1;
-      const windowStart = inWindow ? attempt.window_start : new Date(now).toISOString();
-      await env.DB.prepare(
-        "INSERT OR REPLACE INTO auth_attempts (ip, failures, window_start) VALUES (?, ?, ?)"
-      ).bind(clientIp, nextFailures, windowStart).run();
       throw new ResponseError(401, "That date didn’t open the vault. Try again.");
     }
 
-    await env.DB.prepare("DELETE FROM auth_attempts WHERE ip = ?").bind(clientIp).run();
     const userRow = await env.DB.prepare("SELECT id, display_name FROM users WHERE id = ?").bind(userId).first();
     const cookie = await createSession(env, userId, url);
     console.log(JSON.stringify({ event: "passcode_login", userId }));
@@ -693,7 +870,7 @@ async function handleApi(request, env, url) {
       challengeId,
       options: {
         challenge,
-        rp: { name: "Ever Since", id: url.hostname },
+        rp: { name: "Our Days", id: url.hostname },
         user: {
           id: bytesToBase64Url(new TextEncoder().encode(`memories-sf:${user.id}`)),
           name: `${user.id}@memories-sf`,
@@ -908,15 +1085,14 @@ async function handleApi(request, env, url) {
       else scheduleTemplates.push(serializeScheduleTemplate(row, user.id));
     }
 
-    const hearts = { sajid: 0, flaka: 0 };
+    const heartsDay = ukDayKey();
+    let hearts = { sajid: 0, flaka: 0 };
     try {
-      const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
-      for (const row of hRes.results ?? []) {
-        if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
-      }
+      hearts = await readTodayHearts(env, heartsDay);
     } catch {
       // heart_taps table not migrated yet on a fresh preview DB
     }
+    const heartStats = await readHeartStats(env, heartsDay);
 
     return json({
       serverTime,
@@ -937,25 +1113,133 @@ async function handleApi(request, env, url) {
       deletedScheduleBlockIds,
       scheduleTemplates,
       deletedScheduleTemplateIds,
-      hearts
+      hearts,
+      heartsDay,
+      heartStats
     });
   }
 
-  // POST /api/hearts (increment authenticated user's tap-heart count)
+  // POST /api/hearts (increment authenticated user's daily tap-heart count; resets at UK midnight)
   if (method === "POST" && path === "/api/hearts") {
     const body = await readJsonBody(request);
     const delta = Math.max(1, Math.min(100, Math.floor(Number(body.delta) || 1)));
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const todayKey = ukDayKey(nowDate);
+    const before = await readTodayHearts(env, todayKey);
+    const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+    const myBefore = before[user.id] || 0;
+    const partnerBefore = before[partnerId] || 0;
+
+    const existing = await env.DB.prepare("SELECT count, updated_at FROM heart_taps WHERE user_id = ?").bind(user.id).first();
+    const sameDay = existing && ukDayKey(existing.updated_at) === todayKey;
+    const nextCount = sameDay ? (Number(existing.count) || 0) + delta : delta;
     await env.DB.prepare(
       `INSERT INTO heart_taps (user_id, count, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET count = heart_taps.count + excluded.count, updated_at = excluded.updated_at`
-    ).bind(user.id, delta, now).run();
-    const hRes = await env.DB.prepare("SELECT user_id, count FROM heart_taps").all();
-    const hearts = { sajid: 0, flaka: 0 };
-    for (const row of hRes.results ?? []) {
-      if (row.user_id === "sajid" || row.user_id === "flaka") hearts[row.user_id] = Number(row.count) || 0;
+       ON CONFLICT(user_id) DO UPDATE SET count = excluded.count, updated_at = excluded.updated_at`
+    ).bind(user.id, nextCount, now).run();
+    const hearts = await readTodayHearts(env, todayKey);
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO heart_history (day_key, sajid, flaka, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(day_key) DO UPDATE SET sajid = excluded.sajid, flaka = excluded.flaka, updated_at = excluded.updated_at`
+      ).bind(todayKey, hearts.sajid, hearts.flaka, now).run();
+    } catch {}
+
+    // Notify partner if this tap just overtook their daily lead
+    if (partnerBefore > 0 && myBefore <= partnerBefore && nextCount > partnerBefore && ctx?.waitUntil) {
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${user.displayName} just took the lead!`,
+        body: `Today’s hearts: Sajid ${hearts.sajid} – ${hearts.flaka} Flaka`,
+        url: "./",
+        tag: `heart-lead-${todayKey}`
+      }));
     }
-    return json({ ok: true, hearts });
+
+    const heartStats = await readHeartStats(env, todayKey);
+    return json({ ok: true, hearts, heartsDay: todayKey, heartStats });
+  }
+
+  // GET /api/push/config
+  if (method === "GET" && path === "/api/push/config") {
+    const enabled = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK);
+    let subscribedCount = 0;
+    try {
+      const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM push_subscriptions WHERE user_id = ?").bind(user.id).first();
+      subscribedCount = Number(row?.count) || 0;
+    } catch {}
+    return json({ enabled, publicKey: enabled ? env.VAPID_PUBLIC_KEY : null, subscribedCount });
+  }
+
+  // POST /api/push/subscribe
+  if (method === "POST" && path === "/api/push/subscribe") {
+    const body = await readJsonBody(request);
+    const endpoint = String(body.endpoint || "").trim();
+    const p256dh = String(body.keys?.p256dh || "").trim();
+    const auth = String(body.keys?.auth || "").trim();
+    if (!endpoint.startsWith("https://") || !p256dh || !auth) {
+      throw new ResponseError(400, "Invalid push subscription");
+    }
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, updated_at = excluded.updated_at`
+    ).bind(endpoint, user.id, p256dh, auth, now, now).run();
+    return json({ ok: true });
+  }
+
+  // POST /api/push/unsubscribe
+  if (method === "POST" && path === "/api/push/unsubscribe") {
+    const body = await readJsonBody(request);
+    const endpoint = String(body.endpoint || "").trim();
+    if (endpoint) {
+      await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(endpoint, user.id).run();
+    } else {
+      await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(user.id).run();
+    }
+    return json({ ok: true });
+  }
+
+  // POST /api/push/test
+  if (method === "POST" && path === "/api/push/test") {
+    const res = await sendWebPushToUser(env, user.id, {
+      title: "Our Days",
+      body: `Notifications are active on ${user.displayName}’s device.`,
+      url: "./",
+      tag: "our-days-test"
+    });
+    return json({ ok: true, sent: res.sent });
+  }
+
+  // POST /api/schedule/blocks/bulk-delete
+  if (method === "POST" && path === "/api/schedule/blocks/bulk-delete") {
+    const body = await readJsonBody(request);
+    const rawIds = Array.isArray(body.ids) ? body.ids : [];
+    const ids = [...new Set(rawIds.map((v) => String(v || "")).filter((v) => /^[a-zA-Z0-9_-]{3,80}$/.test(v)))].slice(0, 100);
+    if (!ids.length) throw new ResponseError(400, "Select at least one block to delete");
+
+    const placeholders = ids.map(() => "?").join(", ");
+    const existingRes = await env.DB.prepare(
+      `SELECT id, owner, is_private FROM schedule_blocks WHERE id IN (${placeholders}) AND deleted_at IS NULL`
+    ).bind(...ids).all();
+    const blocked = new Set();
+    for (const row of existingRes.results ?? []) {
+      if (row.is_private && row.owner !== "both" && row.owner !== user.id) {
+        blocked.add(row.id);
+      }
+    }
+    const allowedIds = ids.filter((id) => !blocked.has(id));
+    if (!allowedIds.length) throw new ResponseError(403, "Only the owner can delete private blocks");
+
+    const now = new Date().toISOString();
+    const statements = allowedIds.map((id) =>
+      env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE id = ?")
+        .bind(now, user.id, now, id)
+    );
+    await env.DB.batch(statements);
+    return json({ ok: true, deletedIds: allowedIds, skippedIds: [...blocked], deletedAt: now });
   }
 
   // PUT /api/schedule/blocks/:id
@@ -1092,6 +1376,34 @@ async function handleApi(request, env, url) {
     });
   }
 
+  // GET /api/memories/trash (30-day recently deleted memories)
+  if (method === "GET" && path === "/api/memories/trash") {
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await env.DB.prepare(
+      "SELECT * FROM memories WHERE deleted_at IS NOT NULL AND deleted_at >= ? ORDER BY deleted_at DESC LIMIT 50"
+    ).bind(cutoff).all();
+    const nowMs = Date.now();
+    const items = (res.results ?? []).map((row) => {
+      const delMs = new Date(row.deleted_at).getTime();
+      const daysLeft = Math.max(1, Math.ceil((delMs + 30 * 24 * 60 * 60 * 1000 - nowMs) / (24 * 60 * 60 * 1000)));
+      return { ...serializeMemoryRow(row), deletedAt: row.deleted_at, daysLeft };
+    });
+    return json({ ok: true, items });
+  }
+
+  // POST /api/memories/:id/restore
+  const restoreMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})\/restore$/);
+  if (restoreMatch && method === "POST") {
+    const id = restoreMatch[1];
+    const now = new Date().toISOString();
+    const res = await env.DB.prepare(
+      "UPDATE memories SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL"
+    ).bind(now, id).run();
+    if (!res.meta?.changes) throw new ResponseError(404, "Deleted memory not found");
+    const restored = await env.DB.prepare("SELECT * FROM memories WHERE id = ?").bind(id).first();
+    return json({ ok: true, memory: serializeMemoryRow(restored) });
+  }
+
   // PUT /api/memories/:id
   const memoryMatch = path.match(/^\/api\/memories\/([a-zA-Z0-9_-]{3,80})$/);
   if (memoryMatch && method === "PUT") {
@@ -1099,13 +1411,15 @@ async function handleApi(request, env, url) {
     const body = await readJsonBody(request);
     const data = validateMemoryPayload(body, id);
     const now = new Date().toISOString();
+    const existingRow = await env.DB.prepare("SELECT id, deleted_at FROM memories WHERE id = ?").bind(id).first();
+    const isBrandNew = !existingRow || Boolean(existingRow.deleted_at);
 
     await env.DB.prepare(
       `INSERT INTO memories (
          id, title, story, date_mode, date_value, date_year, date_month, date_season,
          author, place_name, place_lat, place_lng, milestone,
-         partner_note_author, partner_note_text, photos_json, deleted_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+         partner_note_author, partner_note_text, photos_json, captions_json, deleted_at, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          story = excluded.story,
@@ -1122,16 +1436,27 @@ async function handleApi(request, env, url) {
          partner_note_author = COALESCE(excluded.partner_note_author, memories.partner_note_author),
          partner_note_text = COALESCE(excluded.partner_note_text, memories.partner_note_text),
          photos_json = excluded.photos_json,
+         captions_json = excluded.captions_json,
          deleted_at = NULL,
          updated_at = excluded.updated_at`
     ).bind(
       data.id, data.title, data.story, data.date_mode, data.date_value, data.date_year,
       data.date_month, data.date_season, data.author, data.place_name, data.place_lat,
       data.place_lng, data.milestone, data.partner_note_author, data.partner_note_text,
-      data.photos_json, now, now
+      data.photos_json, data.captions_json, now, now
     ).run();
 
     const saved = await env.DB.prepare("SELECT * FROM memories WHERE id = ?").bind(id).first();
+    if (isBrandNew && ctx?.waitUntil) {
+      const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${user.displayName} added a new memory`,
+        body: data.title,
+        url: "./#memories",
+        memoryId: id,
+        tag: `memory-${id}`
+      }));
+    }
     return json({ ok: true, memory: serializeMemoryRow(saved) });
   }
 
@@ -1151,11 +1476,434 @@ async function handleApi(request, env, url) {
     const text = body.text ? String(body.text).trim().slice(0, 1000) : null;
     const author = text ? (["Sajid", "Flaka"].includes(body.author) ? body.author : user.displayName) : null;
     const now = new Date().toISOString();
-    const res = await env.DB.prepare(
+    const memRow = await env.DB.prepare("SELECT title FROM memories WHERE id = ? AND deleted_at IS NULL").bind(id).first();
+    if (!memRow) throw new ResponseError(404, "Memory not found");
+    await env.DB.prepare(
       "UPDATE memories SET partner_note_author = ?, partner_note_text = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
     ).bind(author, text, now, id).run();
-    if (!res.meta?.changes) throw new ResponseError(404, "Memory not found");
+    if (text && ctx?.waitUntil) {
+      const partnerId = user.id === "sajid" ? "flaka" : "sajid";
+      ctx.waitUntil(sendWebPushToUser(env, partnerId, {
+        title: `${author} left a note`,
+        body: `On “${memRow.title}”: ${text.slice(0, 90)}`,
+        url: "./#memories",
+        memoryId: id,
+        tag: `note-${id}`
+      }));
+    }
     return json({ ok: true, id, partnerNote: text ? { author, text } : null, updatedAt: now });
+  }
+
+  // GET /api/faith/daily?surah=2&ayah=286 (authenticated IndoPak + English + Translit + Audio via D1 cache)
+  if (method === "GET" && path === "/api/faith/daily") {
+    const surah = Number(url.searchParams.get("surah"));
+    const ayah = Number(url.searchParams.get("ayah"));
+    if (!Number.isInteger(surah) || surah < 1 || surah > 114 || !Number.isInteger(ayah) || ayah < 1 || ayah > 286) {
+      throw new ResponseError(400, "Invalid surah or ayah reference");
+    }
+    const dayKey = ukDayKey();
+    const cacheKey = `indopak:${dayKey}:${surah}:${ayah}`;
+
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        const parsed = JSON.parse(cached.payload_json);
+        return json({ ...parsed, dayKey, cached: true });
+      }
+    } catch {
+      // faith_daily_cache table may not be migrated yet; proceed to live fetch
+    }
+
+    const upstreamUrl = `https://api.alquran.cloud/v1/ayah/${surah}:${ayah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`;
+    const indoPakUrl = `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}/${ayah}.json`;
+    let upstreamRes;
+    let indoPakRes = null;
+    try {
+      [upstreamRes, indoPakRes] = await Promise.all([
+        fetch(upstreamUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }),
+        fetch(indoPakUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6000) }).catch(() => null)
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+    if (!upstreamRes.ok) {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const indoPakJson = indoPakRes?.ok ? await indoPakRes.json().catch(() => null) : null;
+    const editions = Array.isArray(upstreamJson?.data) ? upstreamJson.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    const arabicText = indoPakJson?.text || arabicEd?.text || "";
+    if (!arabicText || !englishEd?.text) {
+      throw new ResponseError(502, "Could not load today’s ayah right now.");
+    }
+
+    const payload = {
+      surahNumber: Number(arabicEd?.surah?.number) || surah,
+      ayahNumber: Number(arabicEd?.numberInSurah) || ayah,
+      surahNameArabic: arabicEd?.surah?.name || "",
+      surahNameEnglish: arabicEd?.surah?.englishName || englishEd.surah?.englishName || `Surah ${surah}`,
+      surahNameMeaning: arabicEd?.surah?.englishNameTranslation || "",
+      arabic: arabicText,
+      translation: englishEd.text,
+      transliteration: translitEd?.text || "",
+      audioUrl: audioEd?.audio || "",
+      dayKey
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, dayKey, surah, ayah, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {
+      // Non-fatal if migration hasn't run yet
+    }
+
+    return json({ ...payload, dayKey, cached: false });
+  }
+
+  // GET /api/faith/surah?surah=1 (authenticated full-surah IndoPak + English + Translit + Audio, D1 cached)
+  if (method === "GET" && path === "/api/faith/surah") {
+    const surah = Number(url.searchParams.get("surah"));
+    if (!Number.isInteger(surah) || surah < 1 || surah > 114) {
+      throw new ResponseError(400, "Invalid surah number");
+    }
+    const cacheKey = `surah:indopak:${surah}`;
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let upstreamRes;
+    let indoPakRes = null;
+    try {
+      [upstreamRes, indoPakRes] = await Promise.all([
+        fetch(
+          `https://api.alquran.cloud/v1/surah/${surah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) }
+        ),
+        fetch(
+          `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}.json`,
+          { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }
+        ).catch(() => null)
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load this surah right now.");
+    }
+    if (!upstreamRes.ok) throw new ResponseError(502, "Could not load this surah right now.");
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const indoPakJson = indoPakRes?.ok ? await indoPakRes.json().catch(() => null) : null;
+    const editions = Array.isArray(upstreamJson?.data) ? upstreamJson.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    if (!arabicEd?.ayahs?.length || !englishEd?.ayahs?.length) {
+      throw new ResponseError(502, "Could not load this surah right now.");
+    }
+
+    const indoByVerse = new Map();
+    for (const v of indoPakJson?.chapter ?? []) {
+      if (v?.verse && v?.text) indoByVerse.set(Number(v.verse), String(v.text));
+    }
+
+    const ayahs = arabicEd.ayahs.map((a, i) => {
+      const num = Number(a.numberInSurah) || (i + 1);
+      return {
+        numberInSurah: num,
+        arabic: indoByVerse.get(num) || a.text || "",
+        translation: englishEd.ayahs[i]?.text || "",
+        transliteration: translitEd?.ayahs?.[i]?.text || "",
+        audioUrl: audioEd?.ayahs?.[i]?.audio || ""
+      };
+    });
+    const payload = {
+      surahNumber: Number(arabicEd.number) || surah,
+      surahNameArabic: arabicEd.name || "",
+      surahNameEnglish: arabicEd.englishName || `Surah ${surah}`,
+      surahNameMeaning: arabicEd.englishNameTranslation || "",
+      ayahCount: ayahs.length,
+      ayahs
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, ?, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", surah, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/duas (authenticated categorized duas proxy + D1 cache)
+  if (method === "GET" && path === "/api/faith/duas") {
+    const cacheKey = "duas:all";
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let upstreamRes;
+    try {
+      upstreamRes = await fetch("https://ummahapi.com/api/duas", {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new ResponseError(502, "Could not load duas right now.");
+    }
+    if (!upstreamRes.ok) throw new ResponseError(502, "Could not load duas right now.");
+    const upstreamJson = await upstreamRes.json().catch(() => null);
+    const rawData = upstreamJson?.data;
+    if (!Array.isArray(rawData?.duas)) throw new ResponseError(502, "Could not load duas right now.");
+
+    const payload = {
+      categories: (rawData.categories ?? []).map((c) => ({
+        id: String(c.id || ""),
+        name: String(c.name || ""),
+        count: Number(c.count) || 0
+      })),
+      duas: rawData.duas.map((d) => ({
+        id: d.id,
+        category: String(d.category || ""),
+        title: String(d.title || ""),
+        arabic: String(d.arabic || ""),
+        transliteration: String(d.transliteration || ""),
+        translation: String(d.translation || ""),
+        repeat: Number(d.repeat) || 1
+      }))
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/hadiths (authenticated authentic 40 Nawawi hadiths — Arabic + English, cached in D1)
+  if (method === "GET" && path === "/api/faith/hadiths") {
+    const cacheKey = "hadiths:nawawi";
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), cached: true });
+      }
+    } catch {}
+
+    let enRes;
+    let arRes;
+    try {
+      [enRes, arRes] = await Promise.all([
+        fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-nawawi.min.json", {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(9000)
+        }),
+        fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-nawawi.min.json", {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(9000)
+        })
+      ]);
+    } catch {
+      throw new ResponseError(502, "Could not load hadiths right now.");
+    }
+    if (!enRes.ok) throw new ResponseError(502, "Could not load hadiths right now.");
+    const enJson = await enRes.json().catch(() => null);
+    const arJson = arRes?.ok ? await arRes.json().catch(() => null) : null;
+    const enList = Array.isArray(enJson?.hadiths) ? enJson.hadiths : [];
+    if (!enList.length) throw new ResponseError(502, "Could not load hadiths right now.");
+
+    const cleanHadithText = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arByNum = new Map();
+    for (const h of arJson?.hadiths ?? []) {
+      if (h?.hadithnumber && h?.text) arByNum.set(Number(h.hadithnumber), cleanHadithText(h.text));
+    }
+    const hadiths = enList
+      .filter((h) => h?.text && cleanHadithText(h.text).length > 12)
+      .map((h) => ({
+        number: Number(h.hadithnumber) || 0,
+        english: cleanHadithText(h.text),
+        arabic: arByNum.get(Number(h.hadithnumber)) || ""
+      }));
+
+    const payload = { total: hadiths.length, hadiths };
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, "9999-12-31", JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/prayers (authenticated live Quwwatul Islam Masjid Preston timetable, cached per UK day)
+  if (method === "GET" && path === "/api/faith/prayers") {
+    const dayKey = ukDayKey();
+    const cacheKey = `prayers:quwwat:${dayKey}`;
+    try {
+      const cached = await env.DB.prepare(
+        "SELECT payload_json FROM faith_daily_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (cached?.payload_json) {
+        return json({ ...JSON.parse(cached.payload_json), dayKey, cached: true });
+      }
+    } catch {}
+
+    let htmlRes;
+    try {
+      htmlRes = await fetch("https://www.quwwat.org.uk/masjid/prayer-times", {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; OurDays/1.0)",
+          Accept: "text/html"
+        },
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new ResponseError(502, "Could not load prayer times right now.");
+    }
+    if (!htmlRes.ok) throw new ResponseError(502, "Could not load prayer times right now.");
+    const html = await htmlRes.text();
+
+    // Parse Next.js embedded initialRows JSON cleanly (supports both escaped & unescaped payloads)
+    const parseEscaped = (raw) => raw.replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    let rows = [];
+    const rowsEsc = html.match(/\\"initialRows\\":(\[[^\]]+\])/);
+    const rowsPlain = !rowsEsc ? html.match(/"initialRows":(\[[^\]]+\])/) : null;
+    try {
+      const rawArr = rowsEsc ? parseEscaped(rowsEsc[1]) : rowsPlain?.[1];
+      if (rawArr) rows = JSON.parse(rawArr);
+    } catch {}
+
+    if (!Array.isArray(rows) || rows.length < 5) {
+      throw new ResponseError(502, "Could not read today’s prayer timetable.");
+    }
+
+    const sunriseMatch = html.match(/\\"initialSunrise\\":\\"([^"\\]+)\\"/) || html.match(/"initialSunrise":"([^"]+)"/);
+    const hijriMatch = html.match(/\\"hijri\\":\\"([^"\\]+)\\"/) || html.match(/"hijri":"([^"]+)"/);
+    const khutbahMatch = html.match(/Khutbah<\/dt><dd[^>]*>([^<]+)<\/dd>/i);
+    const salahMatch = html.match(/Salah<\/dt><dd[^>]*>([^<]+)<\/dd>/i);
+
+    const payload = {
+      masjid: "Quwwatul Islam Masjid",
+      city: "Preston",
+      dayKey,
+      hijri: hijriMatch?.[1] || "",
+      sunrise: sunriseMatch?.[1] || "",
+      jumuah: {
+        khutbah: khutbahMatch?.[1]?.trim() || "12:40 PM",
+        salah: salahMatch?.[1]?.trim() || "1:00 PM"
+      },
+      prayers: rows.map((r) => ({
+        name: String(r.english || ""),
+        arabic: String(r.arabic || ""),
+        begins: String(r.azan || ""),
+        jamaah: String(r.jamaat || "")
+      }))
+    };
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO faith_daily_cache (cache_key, day_key, surah, ayah, payload_json, fetched_at)
+         VALUES (?, ?, 0, 0, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`
+      ).bind(cacheKey, dayKey, JSON.stringify(payload), new Date().toISOString()).run();
+    } catch {}
+
+    return json({ ...payload, cached: false });
+  }
+
+  // GET /api/faith/saved (private per-user saved ayahs, duas & hadiths)
+  if (method === "GET" && path === "/api/faith/saved") {
+    try {
+      const res = await env.DB.prepare(
+        `SELECT item_key, kind, title, subtitle, arabic, transliteration, translation, audio_url, meta_json, created_at
+         FROM faith_saved WHERE user_id = ? ORDER BY created_at DESC LIMIT 200`
+      ).bind(user.id).all();
+      const items = (res.results ?? []).map((r) => ({
+        key: r.item_key,
+        kind: r.kind,
+        title: r.title,
+        subtitle: r.subtitle || "",
+        arabic: r.arabic || "",
+        transliteration: r.transliteration || "",
+        translation: r.translation || "",
+        audioUrl: r.audio_url || "",
+        meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })(),
+        createdAt: r.created_at
+      }));
+      return json({ items });
+    } catch {
+      return json({ items: [] });
+    }
+  }
+
+  // POST /api/faith/saved (save a bookmark privately for current user)
+  if (method === "POST" && path === "/api/faith/saved") {
+    const body = await readJsonBody(request);
+    const key = String(body.key || "").trim().slice(0, 80);
+    const kind = ["ayah", "dua", "hadith"].includes(body.kind) ? body.kind : null;
+    const title = String(body.title || "").trim().slice(0, 140);
+    if (!key || !kind || !title) throw new ResponseError(400, "Invalid saved item");
+    const now = new Date().toISOString();
+    const metaJson = JSON.stringify(body.meta && typeof body.meta === "object" ? body.meta : {}).slice(0, 1000);
+    await env.DB.prepare(
+      `INSERT INTO faith_saved (user_id, item_key, kind, title, subtitle, arabic, transliteration, translation, audio_url, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, item_key) DO UPDATE SET
+         title = excluded.title,
+         subtitle = excluded.subtitle,
+         arabic = excluded.arabic,
+         transliteration = excluded.transliteration,
+         translation = excluded.translation,
+         audio_url = excluded.audio_url,
+         meta_json = excluded.meta_json`
+    ).bind(
+      user.id,
+      key,
+      kind,
+      title,
+      String(body.subtitle || "").slice(0, 160),
+      String(body.arabic || "").slice(0, 4000),
+      String(body.transliteration || "").slice(0, 3000),
+      String(body.translation || "").slice(0, 4000),
+      String(body.audioUrl || "").slice(0, 300),
+      metaJson,
+      now
+    ).run();
+    return json({ ok: true, key, createdAt: now }, 201);
+  }
+
+  // DELETE /api/faith/saved/:key (remove a private saved bookmark for current user)
+  const savedMatch = path.match(/^\/api\/faith\/saved\/([^/]{1,120})$/);
+  if (savedMatch && method === "DELETE") {
+    const key = decodeURIComponent(savedMatch[1]);
+    await env.DB.prepare("DELETE FROM faith_saved WHERE user_id = ? AND item_key = ?").bind(user.id, key).run();
+    return json({ ok: true, key });
   }
 
   // PUT /api/settings (Sajid-only; anniversary date is permanent in code)
@@ -1238,15 +1986,79 @@ async function handleApi(request, env, url) {
   return json({ error: "Not found" }, 404);
 }
 
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+  if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "no-referrer");
+  if (!headers.has("Permissions-Policy")) headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+async function runDailyHousekeeping(env) {
+  const nowIso = new Date().toISOString();
+  const cutoff30d = new Date(Date.now() - 30 * 86_400_000).toISOString();
+
+  // 1. Clean expired sessions, auth challenges & old daily ayah cache
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso).run();
+  await env.DB.prepare("DELETE FROM auth_challenges WHERE expires_at < ?").bind(nowIso).run();
+  try {
+    const cutoff14d = shiftDayKey(ukDayKey(), -14);
+    await env.DB.prepare("DELETE FROM faith_daily_cache WHERE day_key < ?").bind(cutoff14d).run();
+  } catch {}
+
+  // 2. Permanently purge soft-deleted memories older than 30 days
+  await env.DB.prepare(
+    "DELETE FROM memories WHERE deleted_at IS NOT NULL AND deleted_at < ?"
+  ).bind(cutoff30d).run();
+
+  // 3. Clean unreferenced R2 photos older than 30 days
+  const [memRes, settingsRow, oldPhotosRes] = await Promise.all([
+    env.DB.prepare("SELECT photos_json FROM memories").all(),
+    env.DB.prepare("SELECT cover_photo_id FROM vault_settings WHERE id = 1").first(),
+    env.DB.prepare("SELECT id, r2_full_key, r2_thumb_key FROM photos WHERE created_at < ?").bind(cutoff30d).all()
+  ]);
+
+  const referenced = new Set();
+  if (settingsRow?.cover_photo_id && String(settingsRow.cover_photo_id).startsWith("cloud:")) {
+    referenced.add(String(settingsRow.cover_photo_id).slice(6));
+  }
+  for (const row of memRes.results ?? []) {
+    try {
+      const arr = JSON.parse(row.photos_json || "[]");
+      if (Array.isArray(arr)) {
+        for (const ref of arr) {
+          if (typeof ref === "string" && ref.startsWith("cloud:")) {
+            referenced.add(ref.slice(6));
+          }
+        }
+      }
+    } catch {}
+  }
+
+  for (const ph of oldPhotosRes.results ?? []) {
+    if (referenced.has(ph.id)) continue;
+    await Promise.all([
+      env.PHOTOS.delete(ph.r2_full_key).catch(() => {}),
+      env.PHOTOS.delete(ph.r2_thumb_key).catch(() => {})
+    ]);
+    await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(ph.id).run();
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await handleApi(request, env, url);
+        return withSecurityHeaders(await handleApi(request, env, url, ctx));
       } catch (err) {
         if (err instanceof ResponseError) {
-          return json({ error: err.message }, err.status);
+          return withSecurityHeaders(json({ error: err.message }, err.status));
         }
         console.error(JSON.stringify({
           event: "api_error",
@@ -1254,9 +2066,16 @@ export default {
           method: request.method,
           error: err instanceof Error ? err.message : String(err)
         }));
-        return json({ error: "Internal server error" }, 500);
+        return withSecurityHeaders(json({ error: "Internal server error" }, 500));
       }
     }
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetRes);
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runDailyHousekeeping(env).catch((err) => {
+      console.error("Housekeeping failed:", err instanceof Error ? err.message : String(err));
+    }));
   }
 };

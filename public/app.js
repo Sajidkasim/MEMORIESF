@@ -27,7 +27,17 @@ const icons = {
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   template: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 10h16M10 10v10"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  check: '<path d="m5 13 4 4L19 7"/>',
+  faith: '<path d="M18.2 14.8A7.2 7.2 0 0 1 9.2 5.8a7.4 7.4 0 1 0 9 9Z"/><path d="M16.5 4.5v3M15 6h3"/>',
+  play: '<polygon points="7 5 19 12 7 19 7 5"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4.2L5 21V5a1 1 0 0 1 1-1Z"/>',
+  "bookmark-filled": '<path fill="currentColor" d="M6 4h12a1 1 0 0 1 1 1v16l-7-4.2L5 21V5a1 1 0 0 1 1-1Z"/>',
+  external: '<path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/>'
 };
 
 const DEFAULT_START_YEAR = 2013;
@@ -50,10 +60,14 @@ const readerInner = $("#reader-inner");
 const editor = $("#editor-dialog");
 const settings = $("#settings-dialog");
 const yearsDialog = $("#years-dialog");
+const activityDialog = $("#activity-dialog");
 const searchDialog = $("#search-dialog");
 const mapDialog = $("#map-dialog");
 const scheduleDialog = $("#schedule-dialog");
 const templatesDialog = $("#templates-dialog");
+const heartsDialog = $("#hearts-dialog");
+const trashDialog = $("#trash-dialog");
+const faithGuideDialog = $("#faith-guide-dialog");
 const form = $("#memory-form");
 const scheduleForm = $("#schedule-form");
 
@@ -123,7 +137,10 @@ function initialState() {
     personalised: false,
     scheduleBlocks: [],
     scheduleTemplates: [],
-    hearts: { sajid: 0, flaka: 0 }
+    hearts: { sajid: 0, flaka: 0 },
+    heartsDay: nowDate(),
+    heartStats: null,
+    offlineQueue: []
   };
 }
 
@@ -132,6 +149,8 @@ let database = null;
 let selectedMemory = null;
 let editingId = null;
 let draftPhotos = [];
+let draftCaptions = {};
+let selectedPhotoIndex = 0;
 let pendingCoverPhoto = undefined;
 let dateDrafts = new Map();
 let activePrecision = "day";
@@ -144,6 +163,7 @@ let toastTimer;
 let filter = "all";
 let searchChip = "all";
 let activeYear = CURRENT_YEAR;
+let hasUserNavigatedYear = false;
 let yearList = [];
 const yearScrollOffsets = new Map();
 const photoUrlCache = new Map();
@@ -155,6 +175,12 @@ let cloudPasskeyCount = 0;
 let cloudHasPasskeys = false;
 let lastSyncedAt = null;
 let syncInFlight = false;
+let backgroundSyncTimer = 0;
+let swRegistration = null;
+let pushPublicKey = "";
+let pushConfigured = false;
+let pushSubscribed = false;
+let pendingPushMemoryId = null;
 let selectedWho = "sajid";
 try { selectedWho = localStorage.getItem("memories-sf-who") || "sajid"; } catch {}
 
@@ -299,11 +325,17 @@ async function migrateLegacyPhotos(saved) {
     scheduleBlocks: [],
     scheduleTemplates: [],
     hearts: { sajid: 0, flaka: 0 },
+    heartsDay: nowDate(),
     ...saved,
     anniversary: DEFAULT_ANNIVERSARY,
     coverPhoto,
     memories
   };
+  if (merged.heartsDay !== nowDate()) {
+    merged.hearts = { sajid: 0, flaka: 0 };
+    merged.heartsDay = nowDate();
+    changed = true;
+  }
   if (changed) {
     await idbPut("vault", "local-vault", merged);
   }
@@ -332,6 +364,7 @@ function displayImage(ref, className = "", loading = "eager", preferThumb = fals
   const img = element("img", className);
   img.alt = "";
   img.loading = loading;
+  img.decoding = "async";
   img.draggable = false;
   const src = resolvePhotoSrc(ref, preferThumb);
   if (src) {
@@ -435,13 +468,20 @@ async function processPhotoFile(file) {
     const [blob, thumbBlob] = await Promise.all([makeBlob(1600, 0.86), makeBlob(560, 0.8)]);
     const hash = await hashBlob(blob);
 
-    if (cloudMode && cloudUser) {
-      const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
-      const id = uploaded.id;
-      if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
-      photoUrlCache.set(id, URL.createObjectURL(blob));
-      photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
-      return { ref: uploaded.ref, hash, duplicate: Boolean(uploaded.duplicate) };
+    if (cloudMode && cloudUser && navigator.onLine !== false) {
+      try {
+        const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
+        const id = uploaded.id;
+        if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
+        photoUrlCache.set(id, URL.createObjectURL(blob));
+        photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
+        return { ref: uploaded.ref, hash, duplicate: Boolean(uploaded.duplicate) };
+      } catch (err) {
+        if (err && typeof err.status === "number" && err.status >= 400 && err.status < 500) {
+          throw err;
+        }
+        // Offline or network hiccup: save locally in IndexedDB and upload automatically on reconnect
+      }
     }
 
     const id = makeId("img");
@@ -490,11 +530,31 @@ function dateLabel(date) {
   return String(yearNumber);
 }
 
+function defaultTimelineYear() {
+  const realYears = state.memories
+    .filter((m) => !m.sample)
+    .map((m) => dateParts(m.date)[0])
+    .filter(Boolean);
+  if (realYears.length) return Math.max(...realYears);
+  const anyYears = state.memories
+    .map((m) => dateParts(m.date)[0])
+    .filter(Boolean);
+  return anyYears.length ? Math.max(...anyYears) : CURRENT_YEAR;
+}
+
+function cardDateLabel(memory) {
+  const [, month, day] = dateParts(memory.date);
+  if (memory.date.mode === "day" && day && month) return `${day} ${MONTHS[month - 1]}`;
+  if (memory.date.mode === "month" && month) return MONTHS[month - 1];
+  if (memory.date.mode === "season") return memory.date.season;
+  return "Moment";
+}
+
 function groupLabel(date) {
   if (date.mode === "season") return date.season;
-  if (date.mode === "year") return "That year";
+  if (date.mode === "year") return "Moments";
   const [, month] = dateParts(date);
-  return MONTHS[month - 1] ?? "Memories";
+  return MONTHS[month - 1] ?? "Moments";
 }
 
 function sortValue(memory) {
@@ -544,7 +604,18 @@ function notify(message) {
 
 function setBusy(value) {
   busy = value;
-  document.querySelectorAll(".form-footer button, #clear-samples").forEach((button) => { button.disabled = value; });
+  document.querySelectorAll(".form-footer button, #clear-samples, #export-backup").forEach((button) => { button.disabled = value; });
+}
+
+const isIOSDevice = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function triggerHaptic() {
+  try {
+    if (!isIOSDevice && typeof navigator.vibrate === "function") {
+      navigator.vibrate(10);
+    }
+    const hapticLabel = $("#ios-haptic-label");
+    if (hapticLabel) hapticLabel.click();
+  } catch {}
 }
 
 /* ------------------------------------------------------------------
@@ -841,6 +912,10 @@ function updateClock() {
     $("#timer-summary").textContent = elapsed ? `Together for ${summary}` : "Our anniversary is still ahead.";
     $("#home-title").innerHTML = elapsed ? "Together <em>for</em>" : "Together <em>in</em>";
     updateNextAnniversaryPill(now);
+    ensureDailyHearts();
+  }
+  if (loadedFaithDayKey && faithUkDayKey(now) !== loadedFaithDayKey && !$("#faith")?.hidden) {
+    loadFaithDaily(false);
   }
   let values;
   if (elapsed) {
@@ -905,6 +980,23 @@ function renderHeartScore(bumpingOwner = null) {
   sSide?.classList.toggle("is-leading", sCount > fCount);
   fSide?.classList.toggle("is-leading", fCount > sCount);
 
+  const streakPill = $("#heart-streak-pill");
+  if (streakPill) {
+    const stats = state.heartStats;
+    const sWins = Number(stats?.sajidWins) || 0;
+    const fWins = Number(stats?.flakaWins) || 0;
+    const streak = Number(stats?.streakDays) || 0;
+    const parts = [];
+    if (streak >= 2) parts.push(`${streak}-day streak`);
+    if (sWins + fWins > 0) parts.push(`Days won · S ${sWins} – ${fWins} F`);
+    if (parts.length) {
+      streakPill.textContent = parts.join(" · ");
+      streakPill.hidden = false;
+    } else {
+      streakPill.hidden = true;
+    }
+  }
+
   if (bumpingOwner && !motion.matches) {
     const targetSide = bumpingOwner === "flaka" ? fSide : sSide;
     if (targetSide) {
@@ -923,9 +1015,30 @@ function renderHeartScore(bumpingOwner = null) {
   }
 }
 
+function ensureDailyHearts() {
+  const today = nowDate();
+  if (state.heartsDay === today) return false;
+  state.hearts = { sajid: 0, flaka: 0 };
+  state.heartsDay = today;
+  pendingHeartDelta = 0;
+  clearTimeout(heartFlushTimer);
+  heartFlushTimer = 0;
+  renderHeartScore();
+  if (database) {
+    persist((latest) => ({
+      ...latest,
+      hearts: { sajid: 0, flaka: 0 },
+      heartsDay: today
+    })).catch(() => {});
+  }
+  return true;
+}
+
 let pendingHeartDelta = 0;
 let heartFlushTimer = 0;
-async function flushHeartTaps() {
+async function flushHeartTaps(useKeepalive = false) {
+  clearTimeout(heartFlushTimer);
+  heartFlushTimer = 0;
   if (!pendingHeartDelta || !cloudMode || !cloudUser) return;
   const delta = pendingHeartDelta;
   pendingHeartDelta = 0;
@@ -933,17 +1046,30 @@ async function flushHeartTaps() {
     const res = await apiFetch("/api/hearts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delta })
+      body: JSON.stringify({ delta }),
+      keepalive: Boolean(useKeepalive)
     });
     if (res?.hearts) {
-      await persist((latest) => ({
-        ...latest,
-        hearts: {
-          sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
-          flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
-        }
-      }));
+      const serverDay = res.heartsDay || nowDate();
+      await persist((latest) => {
+        const sameDay = latest.heartsDay === serverDay;
+        return {
+          ...latest,
+          heartsDay: serverDay,
+          heartStats: res.heartStats ?? latest.heartStats,
+          hearts: sameDay
+            ? {
+                sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
+                flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
+              }
+            : {
+                sajid: Number(res.hearts.sajid) || 0,
+                flaka: Number(res.hearts.flaka) || 0
+              }
+        };
+      });
       renderHeartScore();
+      if (heartsDialog?.open) renderHeartHistory();
     }
   } catch {
     pendingHeartDelta += delta;
@@ -951,6 +1077,8 @@ async function flushHeartTaps() {
 }
 
 function recordHeartTap() {
+  ensureDailyHearts();
+  const today = nowDate();
   const who = currentUserKey();
   const prev = state.hearts ?? { sajid: 0, flaka: 0 };
   const next = {
@@ -958,23 +1086,46 @@ function recordHeartTap() {
     flaka: (Number(prev.flaka) || 0) + (who === "flaka" ? 1 : 0)
   };
   state.hearts = next;
+  state.heartsDay = today;
   renderHeartScore(who);
   if (database) {
-    persist((latest) => ({ ...latest, hearts: next })).catch(() => {});
+    persist((latest) => {
+      const cur = latest.heartsDay === today ? (latest.hearts ?? { sajid: 0, flaka: 0 }) : { sajid: 0, flaka: 0 };
+      return {
+        ...latest,
+        heartsDay: today,
+        hearts: {
+          sajid: (Number(cur.sajid) || 0) + (who === "sajid" ? 1 : 0),
+          flaka: (Number(cur.flaka) || 0) + (who === "flaka" ? 1 : 0)
+        }
+      };
+    }).catch(() => {});
   }
   if (cloudMode && cloudUser) {
     pendingHeartDelta += 1;
     clearTimeout(heartFlushTimer);
-    heartFlushTimer = setTimeout(flushHeartTaps, 600);
+    heartFlushTimer = setTimeout(() => flushHeartTaps(false), 600);
   }
 }
 
 function syncClock() {
   clearInterval(clockTimer);
   clockTimer = 0;
-  if ($("#app-shell").hidden || $("#home").hidden || document.hidden) return;
-  updateClock();
-  clockTimer = setInterval(updateClock, 1000);
+  if ($("#app-shell").hidden || document.hidden) return;
+  if (!$("#home").hidden) {
+    updateClock();
+    clockTimer = setInterval(updateClock, 1000);
+  } else if (!$("#faith").hidden) {
+    clockTimer = setInterval(() => {
+      if (activeFaithTab === "prayers") updatePrayerCountdown();
+      if (loadedFaithDayKey && faithUkDayKey() !== loadedFaithDayKey) {
+        loadFaithDaily(false);
+        renderDailyHadith(0);
+        renderDailyDua(0);
+        if (activeFaithTab === "prayers") loadFaithPrayers(true);
+      }
+    }, 1000);
+  }
 }
 
 function refreshEntranceBackdrop() {
@@ -991,6 +1142,114 @@ function refreshEntranceBackdrop() {
   $("#entrance-since").textContent = String(anniversaryStartYear());
 }
 
+function renderHeartHistory() {
+  const grid = $("#hearts-summary-grid");
+  const list = $("#hearts-history-list");
+  if (!grid || !list) return;
+  const stats = state.heartStats;
+  const today = state.heartsDay || nowDate();
+  const sToday = Number(state.hearts?.sajid) || 0;
+  const fToday = Number(state.hearts?.flaka) || 0;
+  const sWins = Number(stats?.sajidWins) || 0;
+  const fWins = Number(stats?.flakaWins) || 0;
+  const streak = Number(stats?.streakDays) || ((sToday + fToday > 0) ? 1 : 0);
+
+  grid.replaceChildren();
+  const cards = [
+    ["is-sajid", String(sWins), "Sajid days won"],
+    ["is-streak", `${streak}d`, "Active streak"],
+    ["is-flaka", String(fWins), "Flaka days won"]
+  ];
+  for (const [cls, val, label] of cards) {
+    const card = element("div", `hearts-stat-card ${cls}`);
+    card.append(element("strong", "", val), element("small", "", label));
+    grid.append(card);
+  }
+
+  const recentDays = Array.isArray(stats?.recentDays) && stats.recentDays.length
+    ? stats.recentDays
+    : [{ day: today, sajid: sToday, flaka: fToday }];
+
+  list.replaceChildren();
+  for (const row of recentDays) {
+    const isToday = row.day === today;
+    const s = isToday ? Math.max(Number(row.sajid) || 0, sToday) : (Number(row.sajid) || 0);
+    const f = isToday ? Math.max(Number(row.flaka) || 0, fToday) : (Number(row.flaka) || 0);
+    const item = element("div", `hearts-day-row${isToday ? " is-today" : ""}`);
+    const labelWrap = element("span", "hearts-day-label");
+    const [, mm, dd] = String(row.day || "").split("-").map(Number);
+    const prettyDay = mm && dd ? `${dd} ${SHORT_MONTHS[mm - 1]}` : String(row.day);
+    labelWrap.append(document.createTextNode(prettyDay));
+    if (isToday) labelWrap.append(element("span", "today-pill", "Today"));
+
+    const counts = element("span", "hearts-day-counts");
+    counts.append(
+      element("span", `is-sajid${s > f ? " is-winner" : ""}`, `S ${s.toLocaleString("en-GB")}`),
+      element("span", `is-flaka${f > s ? " is-winner" : ""}`, `F ${f.toLocaleString("en-GB")}`)
+    );
+    item.append(labelWrap, counts);
+    list.append(item);
+  }
+}
+
+function openHeartHistory() {
+  renderHeartHistory();
+  openDialog(heartsDialog);
+}
+
+function refreshThrowbackPill() {
+  const pill = $("#home-throwback");
+  if (!pill) return;
+  const now = new Date();
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth() + 1;
+  const curDay = now.getDate();
+  const curDoy = Math.round((new Date(curYear, curMonth - 1, curDay) - new Date(curYear, 0, 1)) / dayMs);
+
+  let best = null;
+  let bestScore = Infinity;
+  let bestExact = false;
+
+  for (const m of state.memories) {
+    if (m.sample) continue;
+    const [y, mo, d] = dateParts(m.date);
+    if (!y || y >= curYear) continue;
+    if (m.date.mode === "day" && mo && d) {
+      const mDoy = Math.round((new Date(curYear, mo - 1, d) - new Date(curYear, 0, 1)) / dayMs);
+      let diff = Math.abs(mDoy - curDoy);
+      if (diff > 182) diff = 365 - diff;
+      if (diff <= 10 && diff < bestScore) {
+        best = m;
+        bestScore = diff;
+        bestExact = diff === 0;
+      }
+    } else if (m.date.mode === "month" && mo === curMonth) {
+      if (12 < bestScore) {
+        best = m;
+        bestScore = 12;
+        bestExact = false;
+      }
+    }
+  }
+
+  if (!best) {
+    pill.hidden = true;
+    delete pill.dataset.readMemory;
+    return;
+  }
+  const yearsAgo = curYear - dateParts(best.date)[0];
+  const whenText = bestExact
+    ? `On this day · ${yearsAgo} ${yearsAgo === 1 ? "yr" : "yrs"} ago`
+    : `${yearsAgo} ${yearsAgo === 1 ? "yr" : "yrs"} ago`;
+  pill.replaceChildren(
+    element("span", "home-throwback-spark", "✦"),
+    element("span", "home-throwback-when", whenText),
+    element("span", "home-throwback-title", best.title)
+  );
+  pill.dataset.readMemory = best.id;
+  pill.hidden = false;
+}
+
 function refreshHome() {
   const [year, month, day] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
   clockStart = new Date(year, month - 1, day);
@@ -1004,6 +1263,7 @@ function refreshHome() {
   refreshTogetherPhotos();
   updateClock();
   renderHeartScore();
+  refreshThrowbackPill();
   refreshAnniversaryBanner();
 }
 
@@ -1013,19 +1273,19 @@ function refreshHome() {
 
 function refreshAnniversaryBanner() {
   const banner = $("#anniversary-banner");
-  const dismissedKey = `memories-sf-anniv-dismissed-${CURRENT_YEAR}`;
+  const now = new Date();
+  const dismissedKey = `memories-sf-anniv-dismissed-${now.getFullYear()}`;
   if (sessionStorage.getItem(dismissedKey)) {
     banner.hidden = true;
     return;
   }
   const [startYear, aMonth, aDay] = (state.anniversary || DEFAULT_ANNIVERSARY).split("-").map(Number);
-  const now = new Date();
   const thisYearAnniv = new Date(now.getFullYear(), aMonth - 1, aDay);
   const diffDays = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - thisYearAnniv) / dayMs);
   if (Math.abs(diffDays) <= 3 && now.getFullYear() > startYear) {
     const yearsCount = now.getFullYear() - startYear;
     $("#anniversary-banner-title").textContent = diffDays === 0
-      ? `Happy ${yearsCount}th Anniversary`
+      ? `Happy ${ordinal(yearsCount)} Anniversary`
       : `${yearsCount} years together`;
     $("#anniversary-banner-text").textContent = `Revisit your ${aDay} ${MONTHS[aMonth - 1]} moments across the years.`;
     banner.hidden = false;
@@ -1040,6 +1300,47 @@ function refreshAnniversaryBanner() {
 
 const chaptersRail = $("#year-chapters");
 let chapterScrollFrame = 0;
+let isChapterGliding = false;
+const glideHandles = new WeakMap();
+
+function cancelGlide(el) {
+  const active = glideHandles.get(el);
+  if (!active) return;
+  cancelAnimationFrame(active.raf);
+  el.classList.remove("is-gliding");
+  glideHandles.delete(el);
+}
+
+function glideScrollLeft(el, targetLeft, duration = 230, onDone = null) {
+  cancelGlide(el);
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+  const goal = Math.max(0, Math.min(maxScroll, targetLeft));
+  const start = el.scrollLeft;
+  const delta = goal - start;
+  if (Math.abs(delta) < 1 || duration <= 0 || motion.matches) {
+    el.scrollLeft = goal;
+    onDone?.();
+    return;
+  }
+  el.classList.add("is-gliding");
+  const t0 = performance.now();
+  const handle = { raf: 0 };
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / duration);
+    const eased = 1 - Math.pow(1 - t, 4);
+    el.scrollLeft = start + delta * eased;
+    if (t < 1) {
+      handle.raf = requestAnimationFrame(step);
+    } else {
+      el.scrollLeft = goal;
+      el.classList.remove("is-gliding");
+      glideHandles.delete(el);
+      onDone?.();
+    }
+  };
+  glideHandles.set(el, handle);
+  handle.raf = requestAnimationFrame(step);
+}
 
 function filteredMemories() {
   return [...state.memories]
@@ -1047,23 +1348,80 @@ function filteredMemories() {
     .filter((memory) => filter === "all" || memoryKind(memory) === filter);
 }
 
-function updateDockControls() {
+function syncYearStripActive(animate = false) {
+  const strip = $("#year-strip");
+  if (!strip) return;
+  let activePill = null;
+  strip.querySelectorAll("[data-strip-year]").forEach((pill) => {
+    const isCurrent = Number(pill.dataset.stripYear) === activeYear;
+    pill.setAttribute("aria-selected", String(isCurrent));
+    if (isCurrent) activePill = pill;
+  });
+  if (activePill && !$("#memories").hidden && strip.clientWidth) {
+    const targetLeft = activePill.offsetLeft - (strip.clientWidth - activePill.offsetWidth) / 2;
+    glideScrollLeft(strip, targetLeft, animate ? 380 : 0);
+  }
+}
+
+function renderYearStrip(byYear) {
+  const strip = $("#year-strip");
+  if (!strip) return;
+  strip.replaceChildren();
+  for (const year of yearList) {
+    const count = (byYear.get(year) ?? []).length;
+    const pill = element("button", count ? "year-strip-pill" : "year-strip-pill is-empty");
+    pill.type = "button";
+    pill.setAttribute("role", "tab");
+    pill.dataset.stripYear = String(year);
+    pill.setAttribute("aria-selected", String(year === activeYear));
+    pill.append(element("span", "", String(year)));
+    if (count) pill.append(element("span", "year-strip-count", String(count)));
+    strip.append(pill);
+  }
+}
+
+function updateDockControls(animateStrip = false) {
   const index = yearList.indexOf(activeYear);
   $("#active-year-label").textContent = String(activeYear);
   const prevBtn = document.querySelector('[data-year-step="-1"]');
   const nextBtn = document.querySelector('[data-year-step="1"]');
   if (prevBtn) prevBtn.disabled = index <= 0;
   if (nextBtn) nextBtn.disabled = index < 0 || index >= yearList.length - 1;
+  syncYearStripActive(animateStrip);
+}
+
+function addLetterCover(media, title) {
+  const bg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  bg.setAttribute("class", "letter-hearts-bg");
+  bg.setAttribute("viewBox", "0 0 360 200");
+  bg.setAttribute("aria-hidden", "true");
+  bg.innerHTML = `<g transform="translate(46 6) scale(6.4)"><path class="heart-a" stroke-width="0.28" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>
+  <g transform="translate(148 34) scale(5.4)"><path class="heart-b" stroke-width="0.3" d="M20.8 4.6a5 5 0 0 0-7.1 0L12 6.3l-1.7-1.7a5 5 0 1 0-7.1 7.1L12 20.5l8.8-8.8a5 5 0 0 0 0-7.1Z"/></g>`;
+
+  const label = element("span", "letter-cover-title", title);
+  label.setAttribute("aria-hidden", "true");
+  const heartMark = withIcon(element("span", "letter-cover-heart"), "heart");
+  heartMark.setAttribute("aria-hidden", "true");
+  media.classList.add("letter-art");
+  media.append(bg, label, heartMark);
+}
+
+function authorToneClass(author) {
+  if (author === "Sajid") return "author-sajid";
+  if (author === "Flaka") return "author-flaka";
+  return "author-both";
 }
 
 function renderMemoryCard(memory) {
   const photos = memoryPhotos(memory);
-  const button = element("button", photos.length ? "memory-item has-photo" : "memory-item");
+  const isPhoto = photos.length > 0;
+  const authorCls = authorToneClass(memory.author);
+  const button = element("button", `${isPhoto ? "memory-item has-photo" : "memory-item is-letter"} ${authorCls}`);
   button.type = "button";
   button.dataset.readMemory = memory.id;
 
-  const media = element("span", photos.length ? "memory-item-media" : "memory-item-media letter-art");
-  if (photos.length) {
+  if (isPhoto) {
+    const media = element("span", "memory-item-media");
     const img = displayImage(photos[0], "", "lazy", true);
     img.alt = memory.title;
     media.append(img);
@@ -1072,23 +1430,32 @@ function renderMemoryCard(memory) {
       badge.append(withIcon(element("span"), "image"), document.createTextNode(String(photos.length)));
       media.append(badge);
     }
-  } else {
-    media.append(withIcon(element("span", "letter-mark"), "letter"));
-    const badge = element("span", "memory-badge");
-    badge.append(withIcon(element("span"), "letter"), document.createTextNode("Letter"));
-    media.append(badge);
-  }
-  if (memory.milestone) {
-    const pill = withIcon(element("span", "milestone-pill"), "spark");
-    pill.title = "Milestone";
-    media.append(pill);
+    if (memory.milestone) {
+      const pill = withIcon(element("span", "milestone-pill"), "spark");
+      pill.title = "Milestone";
+      media.append(pill);
+    }
+    button.append(media);
   }
 
   const body = element("span", "memory-item-body");
   const metaRow = element("span", "memory-item-meta");
-  const dateText = element("time", "", dateLabel(memory.date) + (memory.sample ? " · Sample" : ""));
+  const metaLeft = element("span", "memory-meta-left");
+  if (!isPhoto) {
+    metaLeft.append(withIcon(element("span"), memory.date.mode === "year" ? "spark" : "letter"));
+  }
+  const dateText = element("time", "", cardDateLabel(memory) + (memory.sample ? " · Sample" : ""));
   if (memory.date.mode === "day") dateText.dateTime = memory.date.value;
-  metaRow.append(dateText, element("span", "author-monogram", authorMonogram(memory.author)));
+  metaLeft.append(dateText);
+
+  const metaRight = element("span", "memory-meta-right");
+  if (!isPhoto && memory.milestone) {
+    const chip = withIcon(element("span", "letter-milestone-chip"), "spark");
+    chip.title = "Milestone";
+    metaRight.append(chip);
+  }
+  metaRight.append(element("span", "author-monogram", authorMonogram(memory.author)));
+  metaRow.append(metaLeft, metaRight);
 
   const title = element("strong", "memory-item-title", memory.title);
   body.append(metaRow, title);
@@ -1096,12 +1463,20 @@ function renderMemoryCard(memory) {
   if (memory.story) {
     body.append(element("span", "memory-item-excerpt", memory.story));
   }
+
   const place = placeFor(memory);
-  if (place) {
-    body.append(element("span", "memory-item-place", place.name));
+  const hasNote = Boolean(memory.partnerNote?.text);
+  if (place || hasNote) {
+    const footer = element("span", "memory-item-footer");
+    if (place) footer.append(element("span", "memory-item-place", place.name));
+    if (hasNote) {
+      const noteCls = memory.partnerNote.author === "Sajid" ? "memory-note-tag is-sajid" : memory.partnerNote.author === "Flaka" ? "memory-note-tag is-flaka" : "memory-note-tag";
+      footer.append(element("span", noteCls, `Note from ${memory.partnerNote.author}`));
+    }
+    body.append(footer);
   }
 
-  button.append(media, body);
+  button.append(body);
   return button;
 }
 
@@ -1136,7 +1511,7 @@ function renderYearChapter(year, entries) {
     wrap.append(renderMemoryCard(entries[0]));
     inner.append(wrap);
   } else {
-    // Group memories inside the year by Month / Season label while preserving chronological order
+    // Group memories inside the year by Month / Season / Moments while preserving chronological order
     const groups = [];
     for (const memory of entries) {
       const label = groupLabel(memory.date);
@@ -1144,11 +1519,21 @@ function renderYearChapter(year, entries) {
       if (last && last.label === label) last.items.push(memory);
       else groups.push({ label, items: [memory] });
     }
-    const useDense = entries.length >= 4;
+    const hideSoleMomentsHeader = groups.length === 1 && groups[0].label === "Moments";
     for (const group of groups) {
       const box = element("div", "chapter-group");
-      box.append(element("h3", "chapter-group-label", group.label));
-      const cards = element("div", useDense && group.items.length >= 3 ? "chapter-cards dense-grid" : "chapter-cards");
+      if (!hideSoleMomentsHeader) {
+        box.append(element("h3", "chapter-group-label", group.label));
+      }
+      const photoCount = group.items.filter((m) => memoryPhotos(m).length > 0).length;
+      const isPhotoHeavyDense = group.items.length >= 3 && photoCount >= Math.ceil(group.items.length * 0.6);
+      const isLetterGroup = photoCount === 0;
+      const gridClass = isPhotoHeavyDense
+        ? "chapter-cards dense-grid"
+        : isLetterGroup
+          ? "chapter-cards journal-grid"
+          : "chapter-cards";
+      const cards = element("div", gridClass);
       for (const memory of group.items) cards.append(renderMemoryCard(memory));
       box.append(cards);
       inner.append(box);
@@ -1163,21 +1548,73 @@ function renderYearChapter(year, entries) {
   return section;
 }
 
-function scrollToYear(year, animate = true) {
-  const index = yearList.indexOf(Number(year));
-  if (index < 0) return;
-  activeYear = yearList[index];
-  updateDockControls();
-  const width = chaptersRail.clientWidth;
-  if (!width) return;
-  chaptersRail.scrollTo({
-    left: index * width,
-    behavior: animate && !motion.matches ? "smooth" : "instant"
-  });
-  if (!animate && !motion.matches) {
-    chaptersRail.getAnimations().forEach((a) => a.cancel());
-    chaptersRail.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" });
+let yearCountsByYear = new Map();
+let suppressStripClickUntil = 0;
+
+function scrollToYear(year, animate = true, fromScrub = false) {
+  const nextIndex = yearList.indexOf(Number(year));
+  if (nextIndex < 0) return;
+  if (chapterScrollFrame) {
+    cancelAnimationFrame(chapterScrollFrame);
+    chapterScrollFrame = 0;
   }
+  const prevIndex = yearList.indexOf(activeYear);
+  const width = chaptersRail.clientWidth;
+  activeYear = yearList[nextIndex];
+  updateDockControls(animate || fromScrub);
+  if (!width) return;
+
+  const targetLeft = nextIndex * width;
+  const targetChapter = chaptersRail.children[nextIndex];
+  if (!animate || motion.matches) {
+    cancelGlide(chaptersRail);
+    isChapterGliding = true;
+    chaptersRail.scrollLeft = targetLeft;
+    requestAnimationFrame(() => { isChapterGliding = false; });
+    if (fromScrub && targetChapter && prevIndex !== nextIndex) {
+      const inner = targetChapter.querySelector(".chapter-inner");
+      if (inner) {
+        const dir = prevIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+        inner.getAnimations().forEach((a) => a.cancel());
+        inner.animate(
+          [
+            { opacity: 0.82, transform: `translate3d(${dir * 10}px, 0, 0)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" }
+          ],
+          { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+      }
+    }
+    return;
+  }
+
+  const distance = prevIndex >= 0 ? Math.abs(nextIndex - prevIndex) : 0;
+  if (distance === 0 && Math.abs(chaptersRail.scrollLeft - targetLeft) < 2) return;
+  if (distance === 1) {
+    isChapterGliding = true;
+    glideScrollLeft(chaptersRail, targetLeft, 340, () => {
+      requestAnimationFrame(() => { isChapterGliding = false; });
+    });
+    return;
+  }
+
+  // Multi-year jump: snap cleanly and glide the incoming chapter with zero card pop/flash
+  cancelGlide(chaptersRail);
+  isChapterGliding = true;
+  chaptersRail.scrollLeft = targetLeft;
+  const direction = prevIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+  const incoming = targetChapter?.querySelector(".chapter-inner");
+  if (incoming) {
+    incoming.getAnimations().forEach((a) => a.cancel());
+    incoming.animate(
+      [
+        { opacity: 0.36, transform: `translate3d(${direction * 22}px, 0, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" }
+      ],
+      { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+  }
+  requestAnimationFrame(() => { isChapterGliding = false; });
 }
 
 function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
@@ -1189,7 +1626,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
 
   yearList = allVaultYears();
   if (!yearList.includes(Number(targetYear))) {
-    targetYear = yearList[0];
+    targetYear = defaultTimelineYear();
   }
   activeYear = Number(targetYear);
 
@@ -1199,7 +1636,9 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     const y = dateParts(memory.date)[0];
     if (byYear.has(y)) byYear.get(y).push(memory);
   }
+  yearCountsByYear = new Map(yearList.map((y) => [y, (byYear.get(y) ?? []).length]));
 
+  renderYearStrip(byYear);
   chaptersRail.replaceChildren(...yearList.map((year) => renderYearChapter(year, byYear.get(year))));
   slideChoice($("#memory-filters"), [...document.querySelectorAll("[data-filter]")], filter, "filter");
 
@@ -1210,7 +1649,7 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
     if (savedOffset) chapter.scrollTop = savedOffset;
   }
 
-  updateDockControls();
+  updateDockControls(false);
   requestAnimationFrame(() => {
     scrollToYear(activeYear, false);
     if (targetMemoryId) {
@@ -1220,16 +1659,128 @@ function renderTimeline(targetYear = activeYear, targetMemoryId = null) {
   });
 }
 
+// iOS Photos-style continuous bottom year scrubber (slide finger/pointer smoothly across all years)
+(() => {
+  const dock = $("#year-scrubber-dock");
+  const strip = $("#year-strip");
+  const bubble = $("#year-scrub-bubble");
+  const bubbleYear = $("#year-scrub-bubble-year");
+  const bubbleCount = $("#year-scrub-bubble-count");
+  if (!dock || !strip || !bubble) return;
+
+  let activePointerId = null;
+  let startX = 0;
+  let dragging = false;
+  let lastYear = null;
+
+  function applyWaveScale(centerIdx) {
+    const pills = strip.querySelectorAll("[data-strip-year]");
+    pills.forEach((pill, i) => {
+      if (centerIdx < 0) {
+        pill.style.removeProperty("--pill-scale");
+        pill.style.removeProperty("--pill-lift");
+      } else {
+        const dist = Math.abs(i - centerIdx);
+        const scale = dist === 0 ? 1.15 : dist === 1 ? 1.06 : 0.96;
+        const lift = dist === 0 ? "-3px" : dist === 1 ? "-1px" : "0px";
+        pill.style.setProperty("--pill-scale", String(scale));
+        pill.style.setProperty("--pill-lift", lift);
+      }
+    });
+  }
+
+  let tickTimer = 0;
+  function scrubAtClientX(clientX) {
+    if (!yearList.length) return;
+    const rect = dock.getBoundingClientRect();
+    const pad = 16;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left - pad) / Math.max(1, rect.width - pad * 2)));
+    const idx = Math.round(ratio * (yearList.length - 1));
+    const year = yearList[idx];
+
+    const relX = Math.max(58, Math.min(rect.width - 58, clientX - rect.left));
+    bubble.style.left = `${relX}px`;
+    bubbleYear.textContent = String(year);
+    const cnt = yearCountsByYear.get(year) ?? 0;
+    bubbleCount.textContent = cnt ? countLabel(cnt) : "Empty";
+    bubble.hidden = false;
+    bubble.classList.add("is-visible");
+    applyWaveScale(idx);
+
+    if (year !== lastYear) {
+      lastYear = year;
+      hasUserNavigatedYear = true;
+      triggerHaptic();
+      bubble.classList.add("is-tick");
+      clearTimeout(tickTimer);
+      tickTimer = setTimeout(() => bubble.classList.remove("is-tick"), 140);
+      scrollToYear(year, false, true);
+    }
+  }
+
+  function endScrub() {
+    if (activePointerId === null) return;
+    const wasDragging = dragging;
+    activePointerId = null;
+    dragging = false;
+    lastYear = null;
+    dock.classList.remove("is-scrubbing");
+    bubble.classList.remove("is-visible");
+    setTimeout(() => { if (!dragging) bubble.hidden = true; }, 160);
+    applyWaveScale(-1);
+    if (wasDragging) {
+      suppressStripClickUntil = Date.now() + 260;
+      syncYearStripActive(true);
+    }
+  }
+
+  dock.addEventListener("pointerdown", (event) => {
+    if (event.button && event.button !== 0) return;
+    cancelGlide(strip);
+    activePointerId = event.pointerId;
+    startX = event.clientX;
+    dragging = false;
+    lastYear = activeYear;
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointerId) return;
+    if (!dragging && Math.abs(event.clientX - startX) >= 7) {
+      dragging = true;
+      dock.classList.add("is-scrubbing");
+      try { dock.setPointerCapture(event.pointerId); } catch {}
+    }
+    if (dragging) {
+      event.preventDefault();
+      scrubAtClientX(event.clientX);
+    }
+  });
+
+  window.addEventListener("pointerup", (event) => {
+    if (event.pointerId === activePointerId) endScrub();
+  });
+  window.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === activePointerId) endScrub();
+  });
+})();
+
+chaptersRail.addEventListener("pointerdown", () => {
+  cancelGlide(chaptersRail);
+  isChapterGliding = false;
+}, { passive: true });
+
 chaptersRail.addEventListener("scroll", () => {
-  if (chapterScrollFrame) return;
+  if (isChapterGliding || chapterScrollFrame) return;
   chapterScrollFrame = requestAnimationFrame(() => {
     chapterScrollFrame = 0;
+    if (isChapterGliding) return;
     const width = chaptersRail.clientWidth;
     if (!width || !yearList.length) return;
     const index = Math.max(0, Math.min(yearList.length - 1, Math.round(chaptersRail.scrollLeft / width)));
     if (yearList[index] !== activeYear) {
       activeYear = yearList[index];
-      updateDockControls();
+      hasUserNavigatedYear = true;
+      updateDockControls(true);
     }
   });
 }, { passive: true });
@@ -1239,7 +1790,10 @@ chaptersRail.addEventListener("keydown", (event) => {
   if (!step || event.metaKey || event.altKey || event.ctrlKey) return;
   event.preventDefault();
   const next = yearList[yearList.indexOf(activeYear) + step];
-  if (next) scrollToYear(next, true);
+  if (next) {
+    hasUserNavigatedYear = true;
+    scrollToYear(next, true);
+  }
 });
 
 new ResizeObserver(() => {
@@ -1270,6 +1824,10 @@ function openYearIndex() {
     if (coverEntry) {
       tile.classList.add("has-photo");
       tile.append(displayImage(memoryPhotos(coverEntry)[0], "year-tile-bg", "lazy", true));
+    } else if (entries.length) {
+      tile.classList.add("has-memories");
+    } else {
+      tile.classList.add("is-empty");
     }
     if (entries.some((m) => m.milestone || isAnniversaryMemory(m))) {
       tile.append(element("span", "year-tile-dot"));
@@ -1299,9 +1857,11 @@ function renderSearchResults() {
       if (searchChip === "letter" && memoryKind(memory) !== "letter") return false;
       if (!query) return true;
       const placeName = placeFor(memory)?.name ?? "";
+      const captionText = Object.values(memory.captions || {}).join(" ");
       const haystack = [
         memory.title,
         memory.story,
+        captionText,
         memory.partnerNote?.text ?? "",
         memory.author,
         dateLabel(memory.date),
@@ -1339,6 +1899,192 @@ function openSearch(initialChip = "all") {
   });
   renderSearchResults();
   openDialog(searchDialog, $("#search-input"));
+}
+
+/* ------------------------------------------------------------------
+   New Memories Notifications (Topbar Bell + Activity Sheet)
+------------------------------------------------------------------ */
+
+const NOTIFICATIONS_PAUSED = false;
+const ACTIVITY_BASELINE_MS = Date.parse("2026-11-29T12:05:00Z");
+let activityFilter = "all";
+let activitySessionCutoff = 0;
+
+function activitySeenKey() {
+  return `memories-sf-activity-seen-${currentUserKey()}`;
+}
+
+function activityClearedKey() {
+  return `memories-sf-activity-cleared-${currentUserKey()}`;
+}
+
+function getActivityClearedMs() {
+  try {
+    const raw = localStorage.getItem(activityClearedKey());
+    if (raw) {
+      const ms = new Date(raw).getTime();
+      if (Number.isFinite(ms)) return Math.max(ACTIVITY_BASELINE_MS, ms);
+    }
+  } catch {}
+  return ACTIVITY_BASELINE_MS;
+}
+
+function getActivitySeenMs() {
+  const clearedMs = getActivityClearedMs();
+  try {
+    const raw = localStorage.getItem(activitySeenKey());
+    if (raw) {
+      const ms = new Date(raw).getTime();
+      if (Number.isFinite(ms)) return Math.max(ms, clearedMs);
+    }
+  } catch {}
+  return clearedMs;
+}
+
+function memoryActivityTimeMs(memory) {
+  const raw = memory.updatedAt || memory.createdAt;
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function relativeTimeLabel(ms) {
+  if (!ms) return "";
+  const diff = Math.max(0, Date.now() - ms);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  const d = new Date(ms);
+  return `${d.getDate()} ${SHORT_MONTHS[d.getMonth()]}`;
+}
+
+function refreshActivityBadge() {
+  const badge = $("#activity-badge");
+  if (!badge) return;
+  if (NOTIFICATIONS_PAUSED) {
+    badge.textContent = "";
+    badge.hidden = true;
+    return;
+  }
+  const cutoff = getActivitySeenMs();
+  const unread = state.memories.filter((m) => !m.sample && memoryActivityTimeMs(m) > cutoff).length;
+  if (unread > 0) {
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.hidden = false;
+  } else {
+    badge.textContent = "";
+    badge.hidden = true;
+  }
+}
+
+function renderActivityList() {
+  const list = $("#activity-list");
+  if (!list) return;
+  const clearBtn = $("#clear-activity-btn");
+  if (NOTIFICATIONS_PAUSED) {
+    if (clearBtn) clearBtn.hidden = true;
+    list.replaceChildren();
+    const wrap = element("div", "activity-empty-wrap");
+    wrap.append(element("p", "settings-note", "All caught up. Notifications are paused until you’re ready to turn them on."));
+    list.append(wrap);
+    return;
+  }
+  const clearedMs = getActivityClearedMs();
+  const items = state.memories
+    .filter((m) => !m.sample)
+    .filter((m) => memoryActivityTimeMs(m) > clearedMs)
+    .filter((m) => {
+      if (activityFilter === "sajid") return m.author === "Sajid" || m.partnerNote?.author === "Sajid";
+      if (activityFilter === "flaka") return m.author === "Flaka" || m.partnerNote?.author === "Flaka";
+      return true;
+    })
+    .sort((a, b) => {
+      const tb = memoryActivityTimeMs(b);
+      const ta = memoryActivityTimeMs(a);
+      if (tb !== ta) return tb - ta;
+      return sortValue(b) - sortValue(a);
+    })
+    .slice(0, 30);
+
+  if (clearBtn) clearBtn.hidden = items.length === 0;
+
+  list.replaceChildren();
+  if (!items.length) {
+    const wrap = element("div", "activity-empty-wrap");
+    wrap.append(element("p", "settings-note", "All caught up. New memories will appear here."));
+    list.append(wrap);
+    return;
+  }
+
+  for (const memory of items) {
+    const ts = memoryActivityTimeMs(memory);
+    const isUnread = ts > activitySessionCutoff;
+    const authorCls = authorToneClass(memory.author);
+    const row = element("button", `place-row activity-row ${authorCls}${isUnread ? " is-unread" : ""}`);
+    row.type = "button";
+    row.dataset.activityMemory = memory.id;
+
+    const photos = memoryPhotos(memory);
+    let avatar;
+    if (photos.length) {
+      avatar = displayImage(photos[0], "", "lazy", true);
+    } else {
+      const avCls = memory.author === "Sajid"
+        ? "activity-avatar is-sajid"
+        : memory.author === "Flaka"
+          ? "activity-avatar is-flaka"
+          : "activity-avatar";
+      avatar = element("span", avCls, authorMonogram(memory.author));
+    }
+
+    const copy = element("span");
+    const titleLine = element("span", "activity-title-line");
+    titleLine.append(element("strong", "", memory.title));
+    if (isUnread) titleLine.append(element("span", "activity-new-pill", "New"));
+
+    const createdMs = memory.createdAt ? new Date(memory.createdAt).getTime() : 0;
+    const updatedMs = memory.updatedAt ? new Date(memory.updatedAt).getTime() : 0;
+    const wasEdited = createdMs > 0 && updatedMs - createdMs > 60000;
+    const verb = wasEdited ? "Updated" : "Added";
+    const parts = [
+      `${verb} by ${memory.author}`,
+      ts ? relativeTimeLabel(ts) : dateLabel(memory.date),
+      ts ? String(dateParts(memory.date)[0]) : null,
+      memory.partnerNote?.text ? `+ ${memory.partnerNote.author}’s note` : null
+    ].filter(Boolean);
+
+    copy.append(titleLine, element("small", "", parts.join(" · ")));
+    row.append(avatar, copy);
+    list.append(row);
+  }
+}
+
+function openActivity() {
+  activityFilter = "all";
+  activitySessionCutoff = getActivitySeenMs();
+  try { localStorage.setItem(activitySeenKey(), new Date().toISOString()); } catch {}
+  refreshActivityBadge();
+  document.querySelectorAll("[data-activity-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.activityFilter === activityFilter));
+  });
+  renderActivityList();
+  openDialog(activityDialog);
+}
+
+function clearActivityNotifications() {
+  const nowIso = new Date().toISOString();
+  activitySessionCutoff = Date.now();
+  try {
+    localStorage.setItem(activityClearedKey(), nowIso);
+    localStorage.setItem(activitySeenKey(), nowIso);
+  } catch {}
+  refreshActivityBadge();
+  renderActivityList();
+  notify("Notifications cleared");
 }
 
 /* ------------------------------------------------------------------
@@ -1387,8 +2133,10 @@ function openMemory(id) {
 
   const media = $("#reader-media");
   media.replaceChildren();
+  media.classList.remove("letter-art");
   reader.classList.toggle("letter-reader", !photos.length);
   if (photos.length) renderGallery(media, memory, photos);
+  else addLetterCover(media, memory.title);
   renderPartnerNote(memory);
 
   readerInner.style.transform = "";
@@ -1410,6 +2158,10 @@ function renderGallery(media, memory, photos) {
     track.append(frame);
   });
   media.append(track);
+
+  const captionEl = element("p", "gallery-caption");
+  captionEl.hidden = true;
+  media.append(captionEl);
 
   const controls = element("div", "gallery-controls");
   const previous = withIcon(element("button", "icon-button"), "chevron-left");
@@ -1439,6 +2191,9 @@ function renderGallery(media, memory, photos) {
     previous.disabled = index === 0;
     next.disabled = index === photos.length - 1;
     thumbnails.forEach((thumbnail, number) => thumbnail.setAttribute("aria-current", String(index === number)));
+    const cap = String(memory.captions?.[photos[index]] || "").trim();
+    captionEl.textContent = cap;
+    captionEl.hidden = !cap;
   }
 
   function goTo(index, animate = true) {
@@ -1617,7 +2372,13 @@ function clearEditorDraft() {
 function renderEditorFormat() {
   slideChoice($("#format-switch"), [...document.querySelectorAll("[data-format]")], letterDraft ? "letter" : "photo", "format");
   $("#letter-intro").hidden = !letterDraft;
-  $("#photo-section").hidden = letterDraft;
+  $("#photo-section").hidden = false;
+  const pickerLabel = $("#photo-picker-label");
+  if (pickerLabel) {
+    pickerLabel.textContent = letterDraft
+      ? "Add a photo (turns this into a photo memory)"
+      : "Add photos (up to 6)";
+  }
   $("#story-label").textContent = letterDraft ? "Your letter" : "Story";
   $("#story-optional").hidden = letterDraft;
   $("#memory-input-story").required = letterDraft;
@@ -1625,21 +2386,50 @@ function renderEditorFormat() {
   renderDraftPhotos();
 }
 
+function syncSelectedPhotoCaptionUI() {
+  const bar = $("#photo-caption-bar");
+  const label = $("#photo-caption-label");
+  const input = $("#photo-caption-input");
+  const coverBtn = $("#make-cover-photo-btn");
+  if (!bar || !input) return;
+  if (!draftPhotos.length) {
+    bar.hidden = true;
+    input.value = "";
+    return;
+  }
+  selectedPhotoIndex = Math.max(0, Math.min(draftPhotos.length - 1, selectedPhotoIndex));
+  const ref = draftPhotos[selectedPhotoIndex];
+  bar.hidden = false;
+  if (label) {
+    label.textContent = selectedPhotoIndex === 0
+      ? (draftPhotos.length > 1 ? "Cover photo caption" : "Photo caption")
+      : `Photo ${selectedPhotoIndex + 1} caption`;
+  }
+  if (coverBtn) coverBtn.hidden = selectedPhotoIndex === 0 || draftPhotos.length < 2;
+  if (document.activeElement !== input) {
+    input.value = draftCaptions[ref] || "";
+  }
+}
+
 function renderDraftPhotos() {
   const container = $("#photo-list");
   container.replaceChildren();
+  if (selectedPhotoIndex >= draftPhotos.length) {
+    selectedPhotoIndex = Math.max(0, draftPhotos.length - 1);
+  }
   draftPhotos.forEach((ref, index) => {
-    const thumb = element("div", index === 0 ? "photo-thumb is-cover" : "photo-thumb");
+    const classes = ["photo-thumb"];
+    if (index === 0) classes.push("is-cover");
+    if (index === selectedPhotoIndex) classes.push("is-selected");
+    const thumb = element("div", classes.join(" "));
     const selectBtn = element("button", "photo-thumb-btn");
     selectBtn.type = "button";
-    selectBtn.setAttribute("aria-label", index === 0 ? "Cover photo" : `Set photo ${index + 1} as cover`);
+    selectBtn.setAttribute("aria-label", index === 0 ? "Select cover photo" : `Select photo ${index + 1}`);
     selectBtn.append(displayImage(ref, "", "eager", true));
     selectBtn.addEventListener("click", () => {
-      if (photoTask || busy || index === 0) return;
-      const [picked] = draftPhotos.splice(index, 1);
-      draftPhotos.unshift(picked);
+      if (photoTask || busy) return;
+      selectedPhotoIndex = index;
       renderDraftPhotos();
-      notify("Set as cover photo");
     });
 
     const remove = withIcon(element("button", "photo-remove"), "close");
@@ -1647,7 +2437,11 @@ function renderDraftPhotos() {
     remove.setAttribute("aria-label", `Remove photo ${index + 1}`);
     remove.addEventListener("click", () => {
       if (photoTask || busy) return;
-      draftPhotos.splice(index, 1);
+      const [removed] = draftPhotos.splice(index, 1);
+      if (removed && !draftPhotos.includes(removed)) delete draftCaptions[removed];
+      if (selectedPhotoIndex >= draftPhotos.length) {
+        selectedPhotoIndex = Math.max(0, draftPhotos.length - 1);
+      }
       renderDraftPhotos();
     });
 
@@ -1659,12 +2453,15 @@ function renderDraftPhotos() {
   });
   $("#photo-cover-hint").hidden = draftPhotos.length < 2;
   $("#photos").parentElement.hidden = draftPhotos.length >= MAX_PHOTOS;
+  syncSelectedPhotoCaptionUI();
 }
 
 function openEditor(memory = null, prefillYear = null) {
   editingId = memory?.id ?? null;
   letterDraft = memory ? memoryKind(memory) === "letter" : false;
   draftPhotos = memory ? [...memoryPhotos(memory)] : [];
+  draftCaptions = memory?.captions ? { ...memory.captions } : {};
+  selectedPhotoIndex = 0;
   detectedExifDate = null;
   $("#exif-suggestion").hidden = true;
   form.reset();
@@ -1720,6 +2517,19 @@ function openEditor(memory = null, prefillYear = null) {
 const PRESTON_CENTER = [53.7632, -2.7031];
 const knownPlaces = {
   "Preston, UK": [53.7632, -2.7031],
+  "Moor Park, Preston": [53.7740, -2.6980],
+  "Moor Park High School, Preston": [53.7710, -2.6926],
+  "Moor Park Avenue, Preston": [53.7722, -2.6962],
+  "Deepdale Road, Preston": [53.7699, -2.6913],
+  "Deepdale Stadium (PNE), Preston": [53.7722, -2.6881],
+  "Deepdale Retail Park, Preston": [53.7739, -2.6782],
+  "West View Leisure Centre, Preston": [53.7694, -2.6808],
+  "Cardinal Newman College, Preston": [53.7566, -2.6879],
+  "UCLan, Preston": [53.7630, -2.7074],
+  "Preston College, Fulwood": [53.7848, -2.6996],
+  "Black Bull, Fulwood": [53.7884, -2.7032],
+  "Heavenly Desserts, Preston": [53.7586, -2.6994],
+  "Trafford Centre, Manchester": [53.4657, -2.3503],
   "Avenham Park, Preston": [53.7533, -2.7042],
   "Miller Park, Preston": [53.7536, -2.7086],
   "Winckley Square, Preston": [53.7568, -2.7034],
@@ -1762,16 +2572,143 @@ let selectedPlaceId = "";
 let leafletMap = null;
 let leafletTileLayer = null;
 let leafletOverlayLayer = null;
+let leafletSearchMarker = null;
 let leafletTileTheme = "";
 const leafletPinElements = new Map();
 
+function normalizePlaceText(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/['’.,()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function placeCoordinates(name) {
-  const clean = name.trim().toLowerCase();
+  const clean = normalizePlaceText(name);
   if (!clean) return null;
-  const exact = Object.keys(knownPlaces).find((label) => label.toLowerCase() === clean);
-  if (exact) return knownPlaces[exact];
-  const partial = Object.keys(knownPlaces).find((label) => label.toLowerCase().startsWith(clean + ","));
-  return partial ? knownPlaces[partial] : null;
+  const compact = clean.replace(/\s+/g, "");
+  const entries = Object.entries(knownPlaces);
+  for (const [label, coords] of entries) {
+    const norm = normalizePlaceText(label);
+    if (norm === clean || norm.replace(/\s+/g, "") === compact) return coords;
+  }
+  for (const [label, coords] of entries) {
+    const norm = normalizePlaceText(label);
+    const firstPart = normalizePlaceText(label.split(",")[0]);
+    if (firstPart === clean || firstPart.replace(/\s+/g, "") === compact || norm.startsWith(clean + " ")) {
+      return coords;
+    }
+  }
+  if (clean.length >= 4) {
+    for (const [label, coords] of entries) {
+      const norm = normalizePlaceText(label);
+      if (norm.includes(clean) || clean.includes(normalizePlaceText(label.split(",")[0]))) {
+        return coords;
+      }
+    }
+  }
+  return null;
+}
+
+function syncPlacePinBadge() {
+  const badge = $("#place-pin-status");
+  if (!badge) return;
+  const name = $("#memory-place")?.value.trim() || "";
+  const lat = $("#memory-latitude")?.value || "";
+  const lng = $("#memory-longitude")?.value || "";
+  const hasPin = Boolean(name) && ((lat && lng) || Boolean(placeCoordinates(name)));
+  badge.hidden = !hasPin;
+}
+
+function localPlaceMatches(query) {
+  const q = normalizePlaceText(query);
+  if (!q) return [];
+  const compact = q.replace(/\s+/g, "");
+  const results = [];
+  const seen = new Set();
+
+  const addIfMatch = (name, lat, lng, subtitle) => {
+    const key = normalizePlaceText(name);
+    if (seen.has(key)) return;
+    const norm = key;
+    if (norm.includes(q) || norm.replace(/\s+/g, "").includes(compact)) {
+      seen.add(key);
+      results.push({ name, subtitle, lat, lng, zoom: 14 });
+    }
+  };
+
+  for (const [name, [lat, lng]] of Object.entries(knownPlaces)) {
+    addIfMatch(name, lat, lng, "Saved spot");
+  }
+  for (const m of state.memories) {
+    const p = placeFor(m);
+    if (p && pinned(p)) addIfMatch(p.name, p.lat, p.lng, "From your memories");
+  }
+  return results.slice(0, 5);
+}
+
+function formatNominatimLabel(item) {
+  const a = item.address || {};
+  const primary = item.name || a.leisure || a.amenity || a.road || a.suburb || a.neighbourhood || a.village || a.town || a.city || item.display_name.split(",")[0];
+  const area = a.city || a.town || a.village || a.county || a.state || a.country || "";
+  const name = primary && area && normalizePlaceText(primary) !== normalizePlaceText(area)
+    ? `${primary}, ${area}`
+    : (primary || item.display_name.split(",").slice(0, 2).join(", "));
+  const parts = String(item.display_name || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const subtitle = parts.slice(1, 4).join(", ");
+  const type = String(item.type || item.addresstype || "");
+  const zoom = ["city", "county", "state", "country"].includes(type) ? 11
+    : ["town", "suburb", "village", "borough"].includes(type) ? 13
+    : 15;
+  return { name: name.slice(0, 100), subtitle, lat: Number(item.lat), lng: Number(item.lon), zoom };
+}
+
+async function fetchNominatimPlaces(query, limit = 5) {
+  const run = async (extra = {}) => {
+    const params = new URLSearchParams({
+      format: "json",
+      addressdetails: "1",
+      limit: String(limit),
+      q: query,
+      viewbox: "-3.15,54.02,-2.28,53.58",
+      ...extra
+    });
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      headers: { Accept: "application/json" }
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  };
+  let items = await run({ countrycodes: "gb" });
+  if (!items.length) items = await run({});
+  return items
+    .map(formatNominatimLabel)
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+}
+
+function renderPlaceSuggestions(container, items, onPick) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!items.length) {
+    container.hidden = true;
+    return;
+  }
+  for (const item of items) {
+    const btn = element("button", "place-suggestion");
+    btn.type = "button";
+    const copy = element("span");
+    copy.append(element("strong", "", item.name));
+    if (item.subtitle) copy.append(element("small", "", item.subtitle));
+    btn.append(withIcon(element("span"), "pin"), copy);
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      onPick(item);
+    });
+    container.append(btn);
+  }
+  container.hidden = false;
 }
 
 function placeFor(memory) {
@@ -1795,6 +2732,9 @@ function loadPlaceFields(memory) {
   $("#memory-latitude").value = custom ? place.lat : "";
   $("#memory-longitude").value = custom ? place.lng : "";
   $("#coordinate-fields").open = Boolean(custom);
+  const sug = $("#place-suggestions");
+  if (sug) sug.hidden = true;
+  syncPlacePinBadge();
 }
 
 function readPlaceFields() {
@@ -1814,7 +2754,7 @@ async function lookupPlaceCoordinates() {
   const btn = $("#lookup-place-btn");
   const query = input.value.trim();
   if (!query) {
-    notify("Type a place name first (e.g. Avenham Park, Preston)");
+    notify("Type a place or area first (e.g. Lytham, Moor Park)");
     input.focus();
     return;
   }
@@ -1822,39 +2762,81 @@ async function lookupPlaceCoordinates() {
   if (known) {
     $("#memory-latitude").value = known[0].toFixed(4);
     $("#memory-longitude").value = known[1].toFixed(4);
-    $("#coordinate-fields").open = true;
+    syncPlacePinBadge();
     notify(`Pinned ${query}`);
     return;
   }
   btn.disabled = true;
   try {
-    const params = new URLSearchParams({
-      format: "json",
-      limit: "1",
-      q: query,
-      viewbox: "-3.15,54.02,-2.28,53.58"
-    });
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-      headers: { Accept: "application/json" }
-    });
-    if (!res.ok) throw new Error("Lookup unavailable");
-    const items = await res.json();
+    const items = await fetchNominatimPlaces(query, 3);
     if (!items.length) {
-      notify("Couldn’t find that spot — try adding Preston or a town name");
+      notify("Couldn’t find that area — try adding a town name");
       return;
     }
-    const lat = Number(items[0].lat);
-    const lng = Number(items[0].lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new Error("Invalid coordinates");
-    $("#memory-latitude").value = lat.toFixed(5);
-    $("#memory-longitude").value = lng.toFixed(5);
-    $("#coordinate-fields").open = true;
-    notify(`Pinned on map (${lat.toFixed(3)}, ${lng.toFixed(3)})`);
+    const best = items[0];
+    $("#memory-place").value = best.name;
+    $("#memory-latitude").value = best.lat.toFixed(5);
+    $("#memory-longitude").value = best.lng.toFixed(5);
+    syncPlacePinBadge();
+    notify(`Pinned ${best.name}`);
   } catch {
-    notify("Could not look up place right now — enter coordinates manually");
+    notify("Could not look up area right now");
   } finally {
     btn.disabled = false;
   }
+}
+
+function goToSearchedArea(area) {
+  const sug = $("#map-search-suggestions");
+  if (sug) sug.hidden = true;
+  const input = $("#map-search-input");
+  if (input) input.value = area.name;
+  updateMapPresetButtons("");
+  const map = ensureLeafletMap();
+  if (map && typeof L !== "undefined") {
+    if (leafletSearchMarker) {
+      leafletSearchMarker.remove();
+      leafletSearchMarker = null;
+    }
+    const iconPin = L.divIcon({
+      className: "leaflet-search-pin-wrap",
+      html: `<div class="leaflet-search-pin">${icon("pin")}</div>`,
+      iconSize: [40, 40],
+      iconAnchor: [20, 20]
+    });
+    leafletSearchMarker = L.marker([area.lat, area.lng], { icon: iconPin, title: area.name }).addTo(map);
+    const zoom = area.zoom || 14;
+    if (!motion.matches) map.flyTo([area.lat, area.lng], zoom, { duration: 0.9 });
+    else map.setView([area.lat, area.lng], zoom, { animate: false });
+  }
+  const preview = $("#selected-place");
+  const head = element("div", "selected-place-head");
+  head.append(element("strong", "", area.name));
+  const addHere = element("button", "subtle", "+ Add memory here");
+  addHere.type = "button";
+  addHere.addEventListener("click", () => {
+    closeDialog(mapDialog, true);
+    openEditor(null, activeYear);
+    $("#memory-extras").open = true;
+    $("#memory-place").value = area.name;
+    $("#memory-latitude").value = area.lat.toFixed(5);
+    $("#memory-longitude").value = area.lng.toFixed(5);
+    syncPlacePinBadge();
+  });
+  head.append(addHere);
+
+  // Also list any existing memories within ~1.2km of the searched area
+  const nearby = mapPlaces.filter(({ place }) =>
+    pinned(place) && Math.hypot(place.lat - area.lat, place.lng - area.lng) < 0.015
+  );
+  const nearbyBtns = nearby.slice(0, 6).map(({ memory }) => {
+    const item = element("button", "text-button", memory.title);
+    item.type = "button";
+    item.dataset.placeMemory = memory.id;
+    return item;
+  });
+  preview.replaceChildren(head, ...nearbyBtns);
+  preview.hidden = false;
 }
 
 function mapPoint(place) {
@@ -2053,6 +3035,14 @@ function openMap() {
   const hasRealPinned = mapPlaces.some(({ memory, place }) => !memory.sample && pinned(place));
   mapPreset = hasRealPinned ? "fit" : "preston";
   selectedPlaceId = "";
+  if (leafletSearchMarker) {
+    leafletSearchMarker.remove();
+    leafletSearchMarker = null;
+  }
+  const mapSearchInput = $("#map-search-input");
+  if (mapSearchInput) mapSearchInput.value = "";
+  const mapSearchSug = $("#map-search-suggestions");
+  if (mapSearchSug) mapSearchSug.hidden = true;
   $("#selected-place").hidden = true;
   if (typeof WORLD_LAND !== "undefined") $("#land-shape").setAttribute("d", WORLD_LAND);
   const count = new Set(mapPlaces.map(({ place }) => place.name.toLowerCase())).size;
@@ -2130,27 +3120,34 @@ function renderCoverPreview(ref) {
   $("#remove-cover-photo").hidden = !ref;
 }
 
-function canAccessSettings() {
+function isVaultAdmin() {
   return !cloudMode || !cloudUser || cloudUser.id === "sajid";
 }
 
 function syncSettingsVisibility() {
+  const admin = isVaultAdmin();
   const trigger = $("#settings-trigger");
-  if (trigger) trigger.hidden = !canAccessSettings();
+  if (trigger) trigger.hidden = false;
+  settings.querySelectorAll("[data-admin-only]").forEach((el) => {
+    if (el.id === "clear-samples") {
+      el.hidden = !admin || !state.memories.some((memory) => memory.sample);
+    } else {
+      el.hidden = !admin;
+    }
+  });
 }
 
 function openSettings() {
-  if (!canAccessSettings()) return;
   pendingCoverPhoto = undefined;
-  $("#clear-samples").hidden = !state.memories.some((memory) => memory.sample);
   $("#settings-error").textContent = "";
   refreshCloudSettingsUI();
-  renderCoverPreview(state.coverPhoto);
+  refreshPushUI();
+  if (isVaultAdmin()) renderCoverPreview(state.coverPhoto);
   openDialog(settings);
 }
 
 async function saveCoverPhotoNow(coverPhoto) {
-  if (busy) return;
+  if (busy || !isVaultAdmin()) return;
   setBusy(true);
   $("#settings-error").textContent = "";
   try {
@@ -2195,57 +3192,117 @@ function exportAnniversaryIcs() {
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Ever Since//Anniversary//EN",
+    "PRODID:-//Our Days//Anniversary//EN",
     "BEGIN:VEVENT",
-    `UID:ever-since-anniversary-${dt}@local`,
+    `UID:our-days-anniversary-${dt}@local`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${dt}`,
     "RRULE:FREQ=YEARLY",
-    "SUMMARY:Sajid & Flaka Anniversary — Ever Since",
-    "DESCRIPTION:Open Ever Since to revisit your memories together.",
+    "SUMMARY:Sajid & Flaka Anniversary — Our Days",
+    "DESCRIPTION:Open Our Days to revisit your memories together.",
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
-    "DESCRIPTION:Happy Anniversary! Open Ever Since.",
+    "DESCRIPTION:Happy Anniversary! Open Our Days.",
     "TRIGGER:-PT0M",
     "END:VALARM",
     "END:VEVENT",
     "END:VCALENDAR"
   ].join("\r\n");
-  downloadFile("ever-since-anniversary.ics", ics, "text/calendar;charset=utf-8");
+  downloadFile("our-days-anniversary.ics", ics, "text/calendar;charset=utf-8");
   notify("Calendar reminder downloaded");
 }
 
+async function makeThumbBlob(blob, maxSide = 560, quality = 0.8) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#faf7f0";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((out) => (out ? resolve(out) : reject(new Error("Encode failed"))), "image/jpeg", quality);
+    });
+  } catch {
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function exportVaultBackup() {
+  if (busy) return;
+  setBusy(true);
+  $("#settings-error").textContent = "";
   try {
     const photosOut = {};
     if (database) {
       const entries = await idbGetAllEntries("photos");
       for (const [id, record] of entries) {
         if (record?.blob) {
-          photosOut[`idb:${id}`] = await blobToDataUrl(record.blob);
-          photosOut[`cloud:${id}`] = photosOut[`idb:${id}`];
+          const dataUrl = await blobToDataUrl(record.blob);
+          photosOut[`idb:${id}`] = dataUrl;
+          photosOut[`cloud:${id}`] = dataUrl;
         }
       }
     }
+
+    // Also fetch any cloud photos uploaded from the other phone that aren't cached in this browser's IndexedDB
+    if (cloudMode && cloudUser) {
+      const cloudRefs = new Set();
+      if (state.coverPhoto?.startsWith("cloud:")) cloudRefs.add(state.coverPhoto);
+      for (const memory of state.memories) {
+        for (const ref of memoryPhotos(memory)) {
+          if (ref.startsWith("cloud:")) cloudRefs.add(ref);
+        }
+      }
+      const missingRefs = [...cloudRefs].filter((ref) => !photosOut[ref]);
+      if (missingRefs.length) notify(`Preparing backup (${missingRefs.length} cloud photos)…`);
+      for (const ref of missingRefs) {
+        const id = ref.slice(6);
+        try {
+          const res = await fetch(`/api/photos/${encodeURIComponent(id)}?size=full`, { credentials: "same-origin" });
+          if (res.ok) {
+            const blob = await res.blob();
+            photosOut[ref] = await blobToDataUrl(blob);
+          }
+        } catch {
+          // Keep exporting remaining photos even if one fails
+        }
+      }
+    }
+
     const payload = {
-      app: "Ever Since",
+      app: "Our Days",
       exportedAt: new Date().toISOString(),
       anniversary: state.anniversary,
       author: state.author,
       coverPhoto: state.coverPhoto,
       memories: state.memories,
+      scheduleBlocks: (state.scheduleBlocks ?? []).filter((b) => !b.masked),
+      scheduleTemplates: state.scheduleTemplates ?? [],
+      hearts: state.hearts ?? { sajid: 0, flaka: 0 },
       embeddedPhotos: photosOut
     };
-    downloadFile(`ever-since-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
+    downloadFile(`our-days-backup-${nowDate()}.json`, JSON.stringify(payload, null, 2), "application/json");
     notify("Vault backup downloaded");
   } catch {
     notify("Could not export backup");
+  } finally {
+    setBusy(false);
   }
 }
 
 async function importVaultBackup(file) {
-  if (!file || busy) return;
+  if (!file || busy || !isVaultAdmin()) return;
   setBusy(true);
+  $("#settings-error").textContent = "";
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.memories)) throw new Error("Not a Memories SF backup file.");
@@ -2258,16 +3315,17 @@ async function importVaultBackup(file) {
       const dataUrl = embedded[ref];
       if (!dataUrl || !dataUrl.startsWith("data:image/")) return ref;
       const blob = await dataUrlToBlob(dataUrl);
+      const thumbBlob = await makeThumbBlob(blob);
       if (cloudMode && cloudUser) {
-        const uploaded = await uploadPhotoBlobsToCloud(blob, blob);
+        const uploaded = await uploadPhotoBlobsToCloud(blob, thumbBlob);
         refMap.set(ref, uploaded.ref);
         return uploaded.ref;
       }
       const id = makeId("img");
       const hash = await hashBlob(blob);
-      if (database) await idbPut("photos", id, { blob, thumbBlob: blob, hash });
+      if (database) await idbPut("photos", id, { blob, thumbBlob, hash });
       photoUrlCache.set(id, URL.createObjectURL(blob));
-      photoThumbCache.set(id, photoUrlCache.get(id));
+      photoThumbCache.set(id, URL.createObjectURL(thumbBlob));
       const localRef = `idb:${id}`;
       refMap.set(ref, localRef);
       return localRef;
@@ -2278,8 +3336,37 @@ async function importVaultBackup(file) {
       const nextPhotos = [];
       for (const ref of memory.photos ?? []) nextPhotos.push(await restoreRef(ref));
       const record = { ...memory, photos: nextPhotos, sample: false };
+      if (cloudMode && cloudUser) {
+        const saved = await cloudUpsertMemory(record);
+        record.updatedAt = saved.memory?.updatedAt ?? new Date().toISOString();
+      }
       restoredMemories.push(record);
-      if (cloudMode && cloudUser) await cloudUpsertMemory(record);
+    }
+
+    const restoredBlocks = [];
+    if (Array.isArray(data.scheduleBlocks)) {
+      for (const block of data.scheduleBlocks) {
+        if (!block?.id || block.masked) continue;
+        const record = { ...block, masked: false };
+        if (cloudMode && cloudUser) {
+          const saved = await cloudUpsertScheduleBlock(record);
+          Object.assign(record, saved.block);
+        }
+        restoredBlocks.push(record);
+      }
+    }
+
+    const restoredTemplates = [];
+    if (Array.isArray(data.scheduleTemplates)) {
+      for (const tpl of data.scheduleTemplates) {
+        if (!tpl?.id || !Array.isArray(tpl.blocks) || !tpl.blocks.length) continue;
+        const record = { ...tpl };
+        if (cloudMode && cloudUser) {
+          const saved = await cloudUpsertScheduleTemplate(record);
+          Object.assign(record, saved.template);
+        }
+        restoredTemplates.push(record);
+      }
     }
 
     const coverPhoto = data.coverPhoto ? await restoreRef(data.coverPhoto) : state.coverPhoto;
@@ -2287,14 +3374,40 @@ async function importVaultBackup(file) {
     await persist((latest) => {
       const byId = new Map(latest.memories.map((m) => [m.id, m]));
       for (const m of restoredMemories) byId.set(m.id, m);
-      return { ...latest, anniversary, coverPhoto, memories: [...byId.values()] };
+
+      const blockById = new Map((latest.scheduleBlocks ?? []).map((b) => [b.id, b]));
+      for (const b of restoredBlocks) blockById.set(b.id, b);
+
+      const tplById = new Map((latest.scheduleTemplates ?? []).map((t) => [t.id, t]));
+      for (const t of restoredTemplates) tplById.set(t.id, t);
+
+      const mergedHearts = data.hearts
+        ? {
+            sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
+            flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
+          }
+        : (latest.hearts ?? { sajid: 0, flaka: 0 });
+
+      return {
+        ...latest,
+        anniversary,
+        coverPhoto,
+        memories: [...byId.values()],
+        scheduleBlocks: [...blockById.values()],
+        scheduleTemplates: [...tplById.values()],
+        hearts: mergedHearts
+      };
     });
     if (cloudMode && cloudUser) {
       await cloudSaveSettings({ anniversary, coverPhoto, lockEnabled: state.lockEnabled, personalised: true });
     }
     closeDialog(settings);
     refreshHome();
+    if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
     renderTimeline(activeYear);
+    renderWeek();
+    renderHeartScore();
+    refreshActivityBadge();
     notify(`Restored ${countLabel(restoredMemories.length)}`);
   } catch (err) {
     $("#settings-error").textContent = err?.message || "Could not restore backup file.";
@@ -2381,6 +3494,14 @@ async function cloudDeleteScheduleBlock(blockId) {
   return apiFetch(`/api/schedule/blocks/${encodeURIComponent(blockId)}`, { method: "DELETE" });
 }
 
+async function cloudBulkDeleteScheduleBlocks(ids) {
+  return apiFetch("/api/schedule/blocks/bulk-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids })
+  });
+}
+
 async function cloudUpsertScheduleTemplate(tpl) {
   return apiFetch(`/api/schedule/templates/${encodeURIComponent(tpl.id)}`, {
     method: "PUT",
@@ -2406,17 +3527,20 @@ function refreshCloudSettingsUI() {
   const box = $("#cloud-account-box");
   const logoutBtn = $("#cloud-logout-btn");
   const lockBtn = $("#lock-vault-btn");
+  const trashBtn = $("#open-trash-btn");
   const note = $("#storage-mode-note");
   if (!cloudMode || !cloudUser) {
     box.hidden = true;
     logoutBtn.hidden = true;
     lockBtn.hidden = false;
+    if (trashBtn) trashBtn.hidden = true;
     if (note) note.textContent = "Local vault · stored privately in this browser";
     return;
   }
   box.hidden = false;
   logoutBtn.hidden = false;
   lockBtn.hidden = true;
+  if (trashBtn) trashBtn.hidden = false;
   if (note) note.textContent = `Private cloud vault · ${cloudUser.displayName}`;
   $("#cloud-user-label").textContent = `Signed in as ${cloudUser.displayName}`;
   $("#cloud-sync-status").textContent = lastSyncedAt
@@ -2431,13 +3555,394 @@ function refreshCloudSettingsUI() {
   }
 }
 
+/* ------------------------------------------------------------------
+   Service Worker (Offline PWA), iPhone Web Push & Recently Deleted
+------------------------------------------------------------------ */
+
+function isStandaloneDisplay() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function clearSwPhotoCache() {
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_PHOTO_CACHE" });
+    swRegistration?.active?.postMessage({ type: "CLEAR_PHOTO_CACHE" });
+  } catch {}
+}
+
+async function handlePushTarget(memoryId) {
+  if (!memoryId) return;
+  if ($("#app-shell").hidden) {
+    pendingPushMemoryId = memoryId;
+    return;
+  }
+  if (cloudMode && cloudUser) await syncWithCloud(false);
+  const target = state.memories.find((m) => m.id === memoryId);
+  if (target) {
+    hasUserNavigatedYear = true;
+    if (location.hash !== "#memories") navigateToTab("memories", false);
+    scrollToYear(dateParts(target.date)[0], false);
+    openMemory(target.id);
+  }
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    swRegistration = reg;
+    if (settings?.open && cloudMode && cloudUser) refreshPushUI();
+  }).catch(() => {});
+
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "OPEN_PUSH_TARGET") {
+      handlePushTarget(event.data.memoryId || null);
+    }
+  });
+}
+
+async function refreshPushUI() {
+  const toggleBtn = $("#push-toggle-btn");
+  const toggleLabel = $("#push-toggle-label");
+  const testBtn = $("#push-test-btn");
+  const helpNote = $("#push-help-note");
+  if (!toggleBtn || !toggleLabel || !testBtn || !helpNote) return;
+
+  if (!cloudMode || !cloudUser) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (isIOSDevice && !isStandaloneDisplay()) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Add Our Days to your iPhone Home Screen (Share → Add to Home Screen) to turn on iPhone notifications.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Push notifications aren’t supported in this browser.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  try {
+    if (!pushConfigured) {
+      const cfg = await apiFetch("/api/push/config");
+      pushConfigured = Boolean(cfg.configured && cfg.publicKey);
+      pushPublicKey = cfg.publicKey || "";
+    }
+  } catch {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (!pushConfigured || !pushPublicKey) {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.hidden = true;
+    return;
+  }
+
+  if (Notification.permission === "denied") {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+    helpNote.textContent = "Notifications are blocked for Our Days. Enable them in iPhone Settings → Notifications → Our Days.";
+    helpNote.hidden = false;
+    return;
+  }
+
+  helpNote.hidden = true;
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    swRegistration = reg;
+    const sub = await reg.pushManager.getSubscription();
+    pushSubscribed = Boolean(sub);
+    toggleBtn.hidden = false;
+    toggleBtn.classList.toggle("is-enabled", pushSubscribed);
+    toggleLabel.textContent = pushSubscribed ? "iPhone notifications on" : "Enable iPhone notifications";
+    testBtn.hidden = !pushSubscribed;
+  } catch {
+    toggleBtn.hidden = true;
+    testBtn.hidden = true;
+  }
+}
+
+async function togglePushNotifications() {
+  if (busy || !cloudMode || !cloudUser || !pushPublicKey) return;
+  $("#settings-error").textContent = "";
+  setBusy(true);
+  try {
+    const reg = swRegistration || await navigator.serviceWorker.ready;
+    swRegistration = reg;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      const endpoint = existing.endpoint;
+      await existing.unsubscribe().catch(() => {});
+      await apiFetch("/api/push/unsubscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint })
+      }).catch(() => {});
+      pushSubscribed = false;
+      notify("iPhone notifications turned off");
+    } else {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        await refreshPushUI();
+        notify("Notification permission was not granted");
+        return;
+      }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytesClient(pushPublicKey)
+      });
+      const json = sub.toJSON();
+      await apiFetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: json.keys,
+          deviceLabel: navigator.platform || "iPhone"
+        })
+      });
+      pushSubscribed = true;
+      notify("iPhone notifications enabled!");
+    }
+    await refreshPushUI();
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not update iPhone notifications.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function sendTestPush() {
+  if (busy || !cloudMode || !cloudUser) return;
+  setBusy(true);
+  $("#settings-error").textContent = "";
+  try {
+    const res = await apiFetch("/api/push/test", { method: "POST" });
+    notify(res.sent > 0 ? "Test notification sent" : "No active device subscription found");
+  } catch (err) {
+    $("#settings-error").textContent = err?.message || "Could not send test notification.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function renderTrashList() {
+  const list = $("#trash-list");
+  if (!list) return;
+  list.replaceChildren(element("p", "settings-note", "Loading recently deleted memories…"));
+  try {
+    const res = await apiFetch("/api/memories/trash");
+    const items = res.memories ?? [];
+    list.replaceChildren();
+    if (!items.length) {
+      list.append(element("p", "settings-note", "Nothing in Recently Deleted."));
+      return;
+    }
+    for (const item of items) {
+      const row = element("div", "trash-row");
+      const info = element("div", "trash-row-info");
+      const daysText = item.daysLeft === 1 ? "1 day left" : `${item.daysLeft} days left`;
+      info.append(
+        element("strong", "", item.title),
+        element("small", "", [dateLabel(item.date), item.author, daysText].filter(Boolean).join(" · "))
+      );
+      const btn = element("button", "subtle trash-restore-btn", "Restore");
+      btn.type = "button";
+      btn.dataset.restoreMemory = item.id;
+      row.append(info, btn);
+      list.append(row);
+    }
+  } catch (err) {
+    list.replaceChildren(element("p", "inline-error", err?.message || "Could not load Recently Deleted."));
+  }
+}
+
+function openTrash() {
+  if (!cloudMode || !cloudUser) return;
+  openDialog(trashDialog);
+  renderTrashList();
+}
+
+async function restoreDeletedMemory(memoryId) {
+  if (busy || !cloudMode || !cloudUser || !memoryId) return;
+  setBusy(true);
+  try {
+    const res = await apiFetch(`/api/memories/${encodeURIComponent(memoryId)}/restore`, { method: "POST" });
+    if (res.memory) {
+      await persist((latest) => ({
+        ...latest,
+        memories: [...latest.memories.filter((m) => m.id !== res.memory.id), res.memory]
+      }));
+      refreshHome();
+      renderTimeline(activeYear);
+      refreshActivityBadge();
+    }
+    await renderTrashList();
+    notify("Memory restored");
+  } catch (err) {
+    notify(err?.message || "Could not restore memory");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function isNetworkError(err) {
+  return navigator.onLine === false || !err || typeof err.status !== "number" || err.status >= 500;
+}
+
+function updateOnlineIndicator(syncing = false) {
+  const pill = $("#offline-pill");
+  if (!pill) return;
+  const queued = (state.offlineQueue ?? []).length;
+  if (navigator.onLine === false) {
+    pill.textContent = queued ? `Offline · ${queued} queued` : "Offline";
+    pill.hidden = false;
+  } else if (syncing) {
+    pill.textContent = "Syncing…";
+    pill.hidden = false;
+  } else if (queued && cloudMode && cloudUser) {
+    pill.textContent = `${queued} pending`;
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+
+async function enqueueOfflineOp(op) {
+  await persist((latest) => {
+    const prev = Array.isArray(latest.offlineQueue) ? latest.offlineQueue : [];
+    const filtered = prev.filter((item) => !(item.id === op.id && item.type === op.type));
+    return { ...latest, offlineQueue: [...filtered, op] };
+  });
+  updateOnlineIndicator(false);
+}
+
+let flushingOfflineQueue = false;
+async function flushOfflineQueue(showToast = false) {
+  if (flushingOfflineQueue || !cloudMode || !cloudUser || navigator.onLine === false) return 0;
+  const queue = Array.isArray(state.offlineQueue) ? [...state.offlineQueue] : [];
+  if (!queue.length) return 0;
+  flushingOfflineQueue = true;
+  updateOnlineIndicator(true);
+  let syncedCount = 0;
+  try {
+    const remaining = [];
+    let failed = false;
+    for (const op of queue) {
+      if (failed) {
+        remaining.push(op);
+        continue;
+      }
+      try {
+        if (op.type === "upsert_memory") {
+          const current = state.memories.find((m) => m.id === op.id) || op.record;
+          if (!current) continue;
+          const nextPhotos = [];
+          const nextCaptions = { ...(current.captions || {}) };
+          for (const ref of current.photos ?? []) {
+            if (ref.startsWith("idb:") && database) {
+              const rec = await idbGet("photos", ref.slice(4));
+              if (rec?.blob) {
+                const uploaded = await uploadPhotoBlobsToCloud(rec.blob, rec.thumbBlob || rec.blob);
+                nextPhotos.push(uploaded.ref);
+                if (nextCaptions[ref]) {
+                  nextCaptions[uploaded.ref] = nextCaptions[ref];
+                  delete nextCaptions[ref];
+                }
+                continue;
+              }
+            }
+            nextPhotos.push(ref);
+          }
+          const payload = { ...current, photos: nextPhotos, captions: nextCaptions };
+          const saved = await cloudUpsertMemory(payload);
+          payload.createdAt = saved.memory?.createdAt ?? payload.createdAt;
+          payload.updatedAt = saved.memory?.updatedAt ?? payload.updatedAt;
+          await persist((latest) => ({
+            ...latest,
+            memories: latest.memories.map((m) => (m.id === payload.id ? payload : m))
+          }));
+          syncedCount += 1;
+        } else if (op.type === "partner_note") {
+          await cloudSavePartnerNote(op.id, op.partnerNote);
+          syncedCount += 1;
+        } else if (op.type === "delete_memory") {
+          try {
+            await cloudDeleteMemory(op.id);
+          } catch (err) {
+            if (err?.status !== 404) throw err;
+          }
+          syncedCount += 1;
+        }
+      } catch (err) {
+        if (isNetworkError(err)) {
+          failed = true;
+          remaining.push(op);
+        }
+      }
+    }
+    await persist((latest) => ({ ...latest, offlineQueue: remaining }));
+    if (showToast && syncedCount > 0) {
+      notify(syncedCount === 1 ? "Synced 1 offline change" : `Synced ${syncedCount} offline changes`);
+    }
+  } finally {
+    flushingOfflineQueue = false;
+    updateOnlineIndicator(false);
+  }
+  return syncedCount;
+}
+
+function startBackgroundSync() {
+  clearInterval(backgroundSyncTimer);
+  backgroundSyncTimer = 0;
+  if (!cloudMode || !cloudUser) return;
+  backgroundSyncTimer = setInterval(() => {
+    if (document.hidden || busy || photoTask || editor.open || $("#app-shell").hidden) return;
+    if (cloudMode && cloudUser && navigator.onLine !== false) syncWithCloud(false);
+  }, 20000);
+}
+
+function stopBackgroundSync() {
+  clearInterval(backgroundSyncTimer);
+  backgroundSyncTimer = 0;
+}
+
 async function syncWithCloud(full = false) {
-  if (!cloudMode || !cloudUser || syncInFlight) return;
+  if (!cloudMode || !cloudUser || syncInFlight || navigator.onLine === false) return;
+  if ((state.offlineQueue ?? []).length) {
+    await flushOfflineQueue(true);
+  }
   syncInFlight = true;
   try {
+    const prevSajid = Number(state.hearts?.sajid) || 0;
+    const prevFlaka = Number(state.hearts?.flaka) || 0;
+    const prevCover = state.coverPhoto;
+
     const query = !full && lastSyncedAt ? `?since=${encodeURIComponent(lastSyncedAt)}` : "";
     const data = await apiFetch(`/api/sync${query}`);
     lastSyncedAt = data.serverTime;
+
+    const memoriesChanged = full
+      || (data.memories?.length ?? 0) > 0
+      || (data.deletedIds?.length ?? 0) > 0
+      || (data.settings && (data.settings.coverPhoto ?? null) !== prevCover);
+    const scheduleChanged = full
+      || (data.scheduleBlocks?.length ?? 0) > 0
+      || (data.deletedScheduleBlockIds?.length ?? 0) > 0
+      || (data.scheduleTemplates?.length ?? 0) > 0
+      || (data.deletedScheduleTemplateIds?.length ?? 0) > 0;
 
     await persist((latest) => {
       const localUnsynced = latest.memories.filter((m) => !m.sample && !m.updatedAt);
@@ -2478,26 +3983,47 @@ async function syncWithCloud(full = false) {
       return {
         ...latest,
         anniversary: DEFAULT_ANNIVERSARY,
-        coverPhoto: data.settings?.coverPhoto ?? latest.coverPhoto,
+        coverPhoto: data.settings ? (data.settings.coverPhoto ?? null) : latest.coverPhoto,
         lockEnabled: data.settings ? data.settings.lockEnabled : latest.lockEnabled,
         personalised: data.settings ? data.settings.personalised : latest.personalised,
         author: cloudUser.displayName,
         memories: mergedMemories,
         scheduleBlocks: [...blockMap.values()],
         scheduleTemplates: [...tplMap.values()],
+        heartsDay: data.heartsDay || nowDate(),
+        heartStats: data.heartStats ?? latest.heartStats,
         hearts: data.hearts
-          ? {
-              sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
-              flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
-            }
-          : (latest.hearts ?? { sajid: 0, flaka: 0 })
+          ? (latest.heartsDay === (data.heartsDay || nowDate())
+              ? {
+                  sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
+                  flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
+                }
+              : {
+                  sajid: Number(data.hearts.sajid) || 0,
+                  flaka: Number(data.hearts.flaka) || 0
+                })
+          : (latest.heartsDay === nowDate() ? (latest.hearts ?? { sajid: 0, flaka: 0 }) : { sajid: 0, flaka: 0 })
       };
     });
 
-    refreshHome();
-    renderTimeline(activeYear);
-    renderWeek();
-    renderHeartScore();
+    if (memoriesChanged) {
+      refreshHome();
+      if (!hasUserNavigatedYear) activeYear = defaultTimelineYear();
+      renderTimeline(activeYear);
+    }
+    if (scheduleChanged) {
+      renderWeek();
+    }
+
+    const partnerKey = currentUserKey() === "sajid" ? "flaka" : "sajid";
+    const partnerBumped = partnerKey === "sajid"
+      ? (Number(state.hearts?.sajid) || 0) > prevSajid
+      : (Number(state.hearts?.flaka) || 0) > prevFlaka;
+    renderHeartScore(partnerBumped ? partnerKey : null);
+    refreshActivityBadge();
+    if (heartsDialog?.open) renderHeartHistory();
+    if (activityDialog?.open) renderActivityList();
+
     if (selectedMemory && reader.open) {
       const updated = state.memories.find((m) => m.id === selectedMemory.id);
       if (updated) {
@@ -2509,6 +4035,7 @@ async function syncWithCloud(full = false) {
   } catch (err) {
     if (err.status === 401) {
       cloudUser = null;
+      stopBackgroundSync();
       showAuthGate();
     }
   } finally {
@@ -2703,11 +4230,88 @@ function currentUserKey() {
 
 let activeWeekStart = mondayOfDate(new Date());
 let weekFilter = "all";
+let weekSelectMode = false;
+let selectedWeekBlockIds = new Set();
 let editingBlockId = null;
 let editingBlockWeekStart = null;
 let scheduleBlockOwner = "sajid";
 let selectedScheduleDays = new Set([0]);
 let selectedTplDays = new Set([0, 1, 2, 3, 4]);
+
+function editableWeekBlocks(weekStart = activeWeekStart) {
+  return weekBlocksFor(weekStart).filter((b) => {
+    if (b.masked) return false;
+    if (weekFilter === "sajid") return b.owner === "sajid" || b.owner === "both";
+    if (weekFilter === "flaka") return b.owner === "flaka" || b.owner === "both";
+    return true;
+  });
+}
+
+function exitWeekSelectMode() {
+  weekSelectMode = false;
+  selectedWeekBlockIds.clear();
+  syncWeekSelectUI();
+}
+
+function syncWeekSelectUI() {
+  const editable = editableWeekBlocks();
+  const editableIds = new Set(editable.map((b) => b.id));
+  for (const id of [...selectedWeekBlockIds]) {
+    if (!editableIds.has(id)) selectedWeekBlockIds.delete(id);
+  }
+  if (weekSelectMode && !editable.length) {
+    weekSelectMode = false;
+    selectedWeekBlockIds.clear();
+  }
+  const selectBtn = $("#week-select-btn");
+  if (selectBtn) {
+    selectBtn.hidden = editable.length === 0 || weekFilter === "free";
+    selectBtn.setAttribute("aria-pressed", String(weekSelectMode));
+  }
+  const bar = $("#week-select-bar");
+  if (bar) bar.hidden = !weekSelectMode;
+  const count = selectedWeekBlockIds.size;
+  const countEl = $("#week-select-count");
+  if (countEl) countEl.textContent = count === 1 ? "1 selected" : `${count} selected`;
+  const delBtn = $("#week-delete-selected");
+  if (delBtn) {
+    delBtn.disabled = count === 0 || busy;
+    delBtn.textContent = count > 0 ? `Delete (${count})` : "Delete";
+  }
+  const allBtn = $("#week-select-all");
+  if (allBtn) {
+    allBtn.textContent = count > 0 && count === editable.length ? "Clear all" : "Select all";
+  }
+}
+
+async function deleteSelectedWeekBlocks() {
+  const ids = [...selectedWeekBlockIds];
+  if (!ids.length || busy) return;
+  const label = ids.length === 1 ? "1 selected event" : `${ids.length} selected events`;
+  if (!window.confirm(`Delete ${label}?`)) return;
+  setBusy(true);
+  syncWeekSelectUI();
+  try {
+    let deletedIds = ids;
+    if (cloudMode && cloudUser) {
+      const res = await cloudBulkDeleteScheduleBlocks(ids);
+      deletedIds = res.deletedIds ?? ids;
+    }
+    const delSet = new Set(deletedIds);
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: (latest.scheduleBlocks ?? []).filter((b) => !delSet.has(b.id))
+    }));
+    exitWeekSelectMode();
+    renderWeek();
+    notify(deletedIds.length === 1 ? "Deleted 1 event" : `Deleted ${deletedIds.length} events`);
+  } catch (err) {
+    notify(err?.message || "Couldn’t delete selected events");
+  } finally {
+    setBusy(false);
+    syncWeekSelectUI();
+  }
+}
 
 function formatDuration(startMin, endMin) {
   const diff = Math.max(0, endMin - startMin);
@@ -3185,9 +4789,15 @@ function renderWeek() {
       const blockList = element("div", "day-blocks");
       for (const s of slices) {
         const b = s.block;
-        const btn = element("button", `sched-block owner-${b.owner}${s.fromPrev ? " is-continuation" : ""}`);
+        const canSelect = weekSelectMode && !b.masked && b.weekStart === activeWeekStart;
+        const isSelected = canSelect && selectedWeekBlockIds.has(b.id);
+        const selectCls = weekSelectMode
+          ? (canSelect ? (isSelected ? " is-selectable is-selected" : " is-selectable") : " is-unselectable")
+          : "";
+        const btn = element("button", `sched-block owner-${b.owner}${s.fromPrev ? " is-continuation" : ""}${selectCls}`);
         btn.type = "button";
         btn.dataset.editBlock = b.id;
+        if (weekSelectMode) btn.setAttribute("aria-pressed", String(isSelected));
 
         const nextDayLabel = DAY_SHORT[(dow + 1) % 7];
         const prevDayLabel = DAY_SHORT[(dow + 6) % 7];
@@ -3197,6 +4807,11 @@ function renderWeek() {
         const titleText = s.fromPrev ? `${b.title} (from ${prevDayLabel})` : b.title;
 
         const main = element("span", "sched-block-main");
+        if (weekSelectMode) {
+          const check = withIcon(element("span", "sched-check"), "check");
+          check.setAttribute("aria-hidden", "true");
+          main.append(check);
+        }
         main.append(
           element("span", "sched-block-time", timeText),
           element("span", "sched-block-title", titleText)
@@ -3229,16 +4844,1779 @@ function renderWeek() {
 
     daysEl.append(card);
   }
+  syncWeekSelectUI();
+}
+
+/* ------------------------------------------------------------------
+   Faith Section (Shared Daily Ayah in Europe/London + Explore Guides)
+------------------------------------------------------------------ */
+
+const FAITH_UK_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" });
+const FAITH_UK_PRETTY_FMT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short" });
+const FAITH_CACHE_PREFIX = "our-days-faith-indopak-v1:";
+
+// Curated verse references across Gratitude, Patience, Mercy, and Trust in Allah (no bundled translations)
+const FAITH_DAILY_ROTATION = [
+  { surah: 2, ayah: 286, theme: "Mercy" },
+  { surah: 14, ayah: 7, theme: "Gratitude" },
+  { surah: 2, ayah: 153, theme: "Patience" },
+  { surah: 65, ayah: 3, theme: "Trust in Allah" },
+  { surah: 2, ayah: 186, theme: "Mercy" },
+  { surah: 2, ayah: 152, theme: "Gratitude" },
+  { surah: 94, ayah: 5, theme: "Patience" },
+  { surah: 13, ayah: 28, theme: "Trust in Allah" },
+  { surah: 39, ayah: 53, theme: "Mercy" },
+  { surah: 16, ayah: 18, theme: "Gratitude" },
+  { surah: 3, ayah: 139, theme: "Patience" },
+  { surah: 9, ayah: 40, theme: "Trust in Allah" },
+  { surah: 6, ayah: 54, theme: "Mercy" },
+  { surah: 93, ayah: 5, theme: "Gratitude" },
+  { surah: 11, ayah: 115, theme: "Patience" },
+  { surah: 3, ayah: 159, theme: "Trust in Allah" },
+  { surah: 7, ayah: 156, theme: "Mercy" },
+  { surah: 31, ayah: 12, theme: "Gratitude" },
+  { surah: 16, ayah: 96, theme: "Patience" },
+  { surah: 20, ayah: 46, theme: "Trust in Allah" },
+  { surah: 21, ayah: 87, theme: "Mercy" },
+  { surah: 1, ayah: 2, theme: "Gratitude" },
+  { surah: 25, ayah: 63, theme: "Patience" },
+  { surah: 3, ayah: 173, theme: "Trust in Allah" },
+  { surah: 39, ayah: 10, theme: "Patience" },
+  { surah: 55, ayah: 13, theme: "Gratitude" },
+  { surah: 29, ayah: 69, theme: "Trust in Allah" },
+  { surah: 9, ayah: 129, theme: "Trust in Allah" }
+];
+
+const FAITH_EXPLORE_CARDS = [
+  {
+    id: "fatihah",
+    tag: "7 verses · Audio & meaning",
+    title: "Understanding Al-Fatihah",
+    intro: "Read the opening surah verse by verse with audio recitation, gentle reflections, and one-tap repeat so the words we say every day feel present and personal.",
+    tryThis: "Listen to one verse slowly and repeat it twice before your next prayer.",
+    cta: "Read & listen"
+  },
+  {
+    id: "salah",
+    tag: "Step-by-step guide",
+    title: "Finding focus in salah",
+    intro: "A calm, clear walk through every posture and phrase in prayer, with Arabic, pronunciation, and meaning side by side so standing before Allah feels unhurried.",
+    tryThis: "Before saying Allahu Akbar, take one quiet breath and remind yourself who you are standing in front of.",
+    cta: "Open guide"
+  },
+  {
+    id: "wudu",
+    tag: "9-step checklist",
+    title: "Wudu, step by step",
+    intro: "A simple step-by-step checklist for ablution, turning a quick wash into a peaceful reset before prayer.",
+    tryThis: "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.",
+    cta: "Open checklist"
+  },
+  {
+    id: "duas",
+    tag: "120+ authentic duas",
+    title: "Duas for everyday life",
+    intro: "Browse and search prophetic supplications for ordinary moments — morning, evening, leaving home, travelling, feeling heavy, and winding down at night.",
+    tryThis: "Pick one short dua for leaving the house or before sleep and keep it in mind this week.",
+    cta: "Browse duas"
+  }
+];
+
+const FATIHAH_REFLECTIONS = [
+  "Every meaningful action starts by remembering Allah’s mercy and care.",
+  "Gratitude shifts our focus from what feels missing to everything already given.",
+  "Two names of mercy side by side — mercy that encompasses everything, and special mercy for those who turn to Him.",
+  "A gentle reminder of perspective: today’s worries are temporary, and justice belongs with Him.",
+  "The heart of the surah — worship and asking for help belong together. We never carry life alone.",
+  "Asking for steadiness and clarity in every small decision, every single day.",
+  "Walking in the footsteps of those who stayed sincere, calm, and close to Allah."
+];
+
+const SALAH_STEPS = [
+  {
+    title: "Intention & facing the Qiblah",
+    text: "Stand calmly facing the Qiblah with wudu. Make a quiet intention in your heart for the prayer you are about to offer — no spoken words are needed."
+  },
+  {
+    title: "Opening Takbir (Standing)",
+    text: "Raise both hands beside your ears or shoulders, say Allahu Akbar, then place your right hand over your left on your chest and look gently toward the place of prostration.",
+    arabic: "اللَّهُ أَكْبَرُ",
+    translit: "Allahu Akbar",
+    meaning: "Allah is the Greatest."
+  },
+  {
+    title: "Reciting Al-Fatihah & a short surah",
+    text: "Recite Surah Al-Fatihah unhurriedly, pausing briefly at the end of each verse, followed by any short surah or passage you know in the first two units."
+  },
+  {
+    title: "Bowing (Ruku)",
+    text: "Say Allahu Akbar and bow with a straight back, hands resting on your knees. Pause calmly and say this three times:",
+    arabic: "سُبْحَانَ رَبِّيَ الْعَظِيمِ",
+    translit: "Subhana Rabbiyal-Azim",
+    meaning: "Glory be to my Lord, the Almighty."
+  },
+  {
+    title: "Rising from bowing",
+    text: "Stand back up completely straight, letting your body settle:",
+    arabic: "سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ — رَبَّنَا وَلَكَ الْحَمْدُ",
+    translit: "Sami’Allahu liman hamidah — Rabbana wa lakal-hamd",
+    meaning: "Allah hears whoever praises Him. Our Lord, to You belongs all praise."
+  },
+  {
+    title: "Prostration (Sujud)",
+    text: "Say Allahu Akbar and go down gently into prostration (forehead, nose, palms, knees, and toes resting calmly). Repeat three times, and make personal dua if you wish:",
+    arabic: "سُبْحَانَ رَبِّيَ الْأَعْلَى",
+    translit: "Subhana Rabbiyal-A’la",
+    meaning: "Glory be to my Lord, the Most High."
+  },
+  {
+    title: "Sitting between prostrations",
+    text: "Rise to a calm seated position between the two prostrations and say:",
+    arabic: "رَبِّ اغْفِرْ لِي",
+    translit: "Rabbighfir li",
+    meaning: "My Lord, forgive me."
+  },
+  {
+    title: "Tashahhud & Salam",
+    text: "In the final sitting, recite Tashahhud and send blessings upon the Prophet, make any personal dua, then turn your head to the right and to the left to close the prayer:",
+    arabic: "السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ",
+    translit: "Assalamu alaykum wa rahmatullah",
+    meaning: "Peace and the mercy of Allah be upon you."
+  }
+];
+
+const WUDU_STEPS = [
+  {
+    title: "Intention & Bismillah",
+    text: "Begin with a calm intention in your heart to purify yourself for prayer, and say:",
+    arabic: "بِسْمِ اللَّهِ",
+    translit: "Bismillah",
+    meaning: "In the name of Allah."
+  },
+  {
+    title: "Wash both hands (3×)",
+    text: "Wash your right hand up to the wrist, then your left hand, passing water between the fingers three times."
+  },
+  {
+    title: "Rinse the mouth (3×)",
+    text: "Take a handful of water into your mouth, swirl it gently, and spit it out three times."
+  },
+  {
+    title: "Rinse the nose (3×)",
+    text: "Gently draw a little water into your nostrils with your right hand and clear it out with your left hand three times."
+  },
+  {
+    title: "Wash the face (3×)",
+    text: "Wash your entire face from the hairline to the chin and from ear to ear three times."
+  },
+  {
+    title: "Wash the arms to the elbows (3×)",
+    text: "Wash your right arm from fingertips up to and including the elbow three times, then repeat with your left arm."
+  },
+  {
+    title: "Wipe the head and ears (1×)",
+    text: "With wet hands, wipe once from the front of the hairline to the back of the head and back to the front, then gently wipe the inside and back of both ears."
+  },
+  {
+    title: "Wash both feet to the ankles (3×)",
+    text: "Wash your right foot up to and including the ankle three times, making sure water passes between the toes, then repeat with your left foot."
+  },
+  {
+    title: "Closing dua",
+    text: "After finishing wudu, you can say this short dua:",
+    arabic: "أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، وَأَشْهَدُ أَنَّ مُحَمَّدًا عَبْدُهُ وَرَسُولُهُ",
+    translit: "Ashhadu an la ilaha illallahu wahdahu la sharika lah, wa ashhadu anna Muhammadan abduhu wa rasuluh",
+    meaning: "I bear witness that none has the right to be worshipped except Allah alone without partner, and I bear witness that Muhammad is His servant and messenger."
+  }
+];
+
+let activeFaithTab = "today";
+let loadedFaithDayKey = "";
+let currentFaithAyah = null;
+let faithAyahOffset = 0;
+let faithFetchInFlight = false;
+let faithAudio = null;
+let faithAudioPlaying = false;
+let guideAudio = null;
+let guideAudioUrl = "";
+let guideRepeatAudio = false;
+let cachedAyahs = new Map();
+let cachedSurahs = new Map();
+let cachedDuasData = null;
+let cachedHadithsData = null;
+let cachedPrayersData = null;
+let faithSavedItems = [];
+let faithSavedLoadedFor = "";
+let faithSavedFilter = "all";
+let hadithOffset = 0;
+let duaDailyOffset = 0;
+let activeDuaCategory = "all";
+let duaSearchQuery = "";
+let wuduCheckedSteps = new Set();
+
+function faithUkDayKey(date = new Date()) {
+  return FAITH_UK_DATE_FMT.format(date);
+}
+
+function faithCivilDayIndex(dayKey = faithUkDayKey()) {
+  const [y, m, d] = String(dayKey).split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / dayMs);
+}
+
+function faithDailyEntryFor(dayKey = faithUkDayKey(), offset = 0) {
+  const civilDays = faithCivilDayIndex(dayKey);
+  const len = FAITH_DAILY_ROTATION.length;
+  const idx = (((civilDays + offset) % len) + len) % len;
+  return { ...FAITH_DAILY_ROTATION[idx], index: idx };
+}
+
+const cardResizeTimers = new WeakMap();
+const cardDragOffsets = new WeakMap();
+
+function smoothResizeCard(cardEl, mutateFn) {
+  if (!cardEl || cardEl.hidden || motion.matches) {
+    mutateFn();
+    return;
+  }
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  const prevTimer = cardResizeTimers.get(cardEl);
+  if (prevTimer) clearTimeout(prevTimer);
+
+  const fromH = cardEl.getBoundingClientRect().height;
+  wrap?.classList.remove("is-resizing");
+  cardEl.style.height = "";
+  mutateFn();
+  const toH = cardEl.getBoundingClientRect().height;
+  if (!fromH || !toH || Math.abs(toH - fromH) < 2) return;
+
+  cardEl.style.height = `${fromH}px`;
+  void cardEl.offsetHeight;
+  wrap?.classList.add("is-resizing");
+  cardEl.style.height = `${toH}px`;
+
+  const finish = () => {
+    cardEl.style.height = "";
+    wrap?.classList.remove("is-resizing");
+    cardResizeTimers.delete(cardEl);
+  };
+  const timer = setTimeout(finish, 400);
+  cardResizeTimers.set(cardEl, timer);
+}
+
+function transitionDeckCard(cardEl, dir, mutateFn) {
+  if (!dir || !cardEl || cardEl.hidden || motion.matches) {
+    mutateFn();
+    return;
+  }
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  const startDrag = cardDragOffsets.get(cardEl) || { x: 0, rot: 0 };
+  cardDragOffsets.delete(cardEl);
+
+  if (wrap) {
+    const rect = cardEl.getBoundingClientRect();
+    const ghost = cardEl.cloneNode(true);
+    ghost.removeAttribute("id");
+    ghost.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    ghost.classList.add("faith-deck-ghost");
+    ghost.style.height = `${rect.height}px`;
+    ghost.style.transform = "";
+    ghost.setAttribute("aria-hidden", "true");
+    wrap.append(ghost);
+
+    // Full, unclipped card throw smoothly out past the viewport edge
+    const travelX = Math.max(rect.width + 64, 420) * (dir > 0 ? -1 : 1);
+    const exitRot = dir > 0 ? -7.5 : 7.5;
+    const fromTransform = `translate3d(${startDrag.x.toFixed(1)}px, 0, 0) rotate(${startDrag.rot.toFixed(2)}deg) scale(1)`;
+    const ghostAnim = ghost.animate(
+      [
+        { opacity: 1, transform: fromTransform },
+        { opacity: 0.92, transform: `translate3d(${(travelX * 0.52).toFixed(1)}px, 6px, 0) rotate(${(exitRot * 0.65).toFixed(2)}deg) scale(0.985)`, offset: 0.45 },
+        { opacity: 0, transform: `translate3d(${travelX.toFixed(1)}px, 18px, 0) rotate(${exitRot}deg) scale(0.95)` }
+      ],
+      { duration: 390, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+    );
+    const removeGhost = () => ghost.remove();
+    ghostAnim.addEventListener("finish", removeGhost, { once: true });
+    setTimeout(removeGhost, 430);
+  }
+
+  // Smoothly glide the incoming card's height so cards below slide seamlessly with zero jump
+  smoothResizeCard(cardEl, mutateFn);
+
+  // Incoming card rises smoothly from underneath the stack to full size
+  cardEl.getAnimations().forEach((a) => a.cancel());
+  cardEl.animate(
+    [
+      { opacity: 0.35, transform: "translate3d(0, 14px, 0) scale(0.945)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" }
+    ],
+    { duration: 400, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+  );
+}
+
+function attachHorizontalSwipe(cardEl, onStep) {
+  if (!cardEl) return;
+  const wrap = cardEl.closest(".faith-deck-wrap");
+  let activePointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let dx = 0;
+  let locked = "";
+
+  cardEl.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    if (event.target.closest("button, a, input")) return;
+    const tx = event.touches[0].clientX;
+    // Block iOS Safari edge-swipe back/forward gesture when starting a card swipe near screen edges
+    if (tx <= 32 || tx >= window.innerWidth - 32) {
+      event.preventDefault();
+    }
+  }, { passive: false });
+
+  cardEl.addEventListener("touchmove", (event) => {
+    if (locked === "h") event.preventDefault();
+  }, { passive: false });
+
+  cardEl.addEventListener("pointerdown", (event) => {
+    if (event.button && event.button !== 0) return;
+    if (event.target.closest("button, a, input")) return;
+    activePointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
+    dx = 0;
+    locked = "";
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== activePointerId || locked === "v") return;
+    const curDx = event.clientX - startX;
+    const curDy = event.clientY - startY;
+    if (!locked) {
+      if (Math.abs(curDy) > 12 && Math.abs(curDy) >= Math.abs(curDx)) {
+        locked = "v";
+        return;
+      }
+      if (Math.abs(curDx) > 12 && Math.abs(curDx) > Math.abs(curDy) * 1.2) {
+        locked = "h";
+        wrap?.classList.add("is-swiping");
+      } else {
+        return;
+      }
+    }
+    dx = curDx;
+    if (!motion.matches) {
+      const clamped = Math.max(-220, Math.min(220, dx));
+      const tx = clamped * 0.78;
+      const rot = clamped * 0.032;
+      cardEl.style.transform = `translate3d(${tx.toFixed(1)}px, 0, 0) rotate(${rot.toFixed(2)}deg)`;
+      cardDragOffsets.set(cardEl, { x: tx, rot });
+    }
+  });
+
+  const endSwipe = (event) => {
+    if (event.pointerId !== activePointerId) return;
+    const hadHorizontal = locked === "h";
+    const finalDx = dx;
+    activePointerId = null;
+    locked = "";
+    dx = 0;
+    wrap?.classList.remove("is-swiping");
+    if (hadHorizontal && Math.abs(finalDx) >= 48) {
+      cardEl.style.transform = "";
+      const step = finalDx < 0 ? 1 : -1;
+      triggerHaptic();
+      onStep(step);
+    } else if (hadHorizontal && !motion.matches) {
+      cardDragOffsets.delete(cardEl);
+      const currentTransform = cardEl.style.transform || "none";
+      cardEl.style.transform = "";
+      cardEl.animate(
+        [
+          { transform: currentTransform },
+          { transform: "translate3d(0, 0, 0) rotate(0deg)" }
+        ],
+        { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      );
+    } else {
+      cardDragOffsets.delete(cardEl);
+      cardEl.style.transform = "";
+    }
+  };
+
+  window.addEventListener("pointerup", endSwipe);
+  window.addEventListener("pointercancel", endSwipe);
+}
+
+function toArabicDigits(num) {
+  const digits = "٠١٢٣٤٥٦٧٨٩";
+  return String(num).replace(/\d/g, (d) => digits[Number(d)]);
+}
+
+function clearFaithLocalCache() {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(FAITH_CACHE_PREFIX)) localStorage.removeItem(k);
+    }
+  } catch {}
+}
+
+function stopGuideAudio() {
+  if (guideAudio) {
+    try {
+      guideAudio.pause();
+      guideAudio.currentTime = 0;
+    } catch {}
+  }
+  guideAudioUrl = "";
+  document.querySelectorAll("[data-guide-play]").forEach((btn) => {
+    btn.classList.remove("is-playing");
+    btn.setAttribute("aria-pressed", "false");
+    const lbl = btn.querySelector("span:last-child");
+    const ic = btn.querySelector("span:first-child");
+    if (lbl) lbl.textContent = "Listen";
+    if (ic) withIcon(ic, "play");
+  });
+}
+
+function toggleGuideAudio(url, buttonEl) {
+  if (!url) return;
+  stopFaithAudio();
+  if (guideAudio && guideAudioUrl === url && !guideAudio.paused) {
+    stopGuideAudio();
+    return;
+  }
+  stopGuideAudio();
+  guideAudio = new Audio(url);
+  guideAudioUrl = url;
+  guideAudio.loop = guideRepeatAudio;
+  guideAudio.addEventListener("ended", () => {
+    if (!guideRepeatAudio) stopGuideAudio();
+  });
+  guideAudio.addEventListener("error", () => {
+    stopGuideAudio();
+    notify("Audio couldn’t play right now");
+  });
+  buttonEl.classList.add("is-playing");
+  buttonEl.setAttribute("aria-pressed", "true");
+  const lbl = buttonEl.querySelector("span:last-child");
+  const ic = buttonEl.querySelector("span:first-child");
+  if (lbl) lbl.textContent = "Pause";
+  if (ic) withIcon(ic, "pause");
+  guideAudio.play().catch(() => {
+    stopGuideAudio();
+    notify("Tap again to play recitation");
+  });
+}
+
+function stopFaithAudio() {
+  if (faithAudio) {
+    try {
+      faithAudio.pause();
+      faithAudio.currentTime = 0;
+    } catch {}
+  }
+  faithAudioPlaying = false;
+  syncFaithAudioButton();
+}
+
+function syncFaithAudioButton() {
+  const btn = $("#ayah-audio-btn");
+  const iconEl = $("#ayah-audio-icon");
+  const labelEl = $("#ayah-audio-label");
+  if (!btn || !iconEl || !labelEl) return;
+  btn.classList.toggle("is-playing", faithAudioPlaying);
+  btn.setAttribute("aria-pressed", String(faithAudioPlaying));
+  withIcon(iconEl, faithAudioPlaying ? "pause" : "play");
+  labelEl.textContent = faithAudioPlaying ? "Pause" : "Listen";
+}
+
+function toggleFaithAudio() {
+  if (!currentFaithAyah?.audioUrl) return;
+  stopGuideAudio();
+  if (faithAudioPlaying && faithAudio) {
+    faithAudio.pause();
+    faithAudioPlaying = false;
+    syncFaithAudioButton();
+    return;
+  }
+  if (!faithAudio || faithAudio.src !== currentFaithAyah.audioUrl) {
+    stopFaithAudio();
+    faithAudio = new Audio(currentFaithAyah.audioUrl);
+    faithAudio.preload = "none";
+    faithAudio.addEventListener("ended", () => {
+      faithAudioPlaying = false;
+      syncFaithAudioButton();
+    });
+    faithAudio.addEventListener("error", () => {
+      faithAudioPlaying = false;
+      syncFaithAudioButton();
+      notify("Audio couldn’t play right now");
+    });
+  }
+  faithAudioPlaying = true;
+  syncFaithAudioButton();
+  faithAudio.play().catch(() => {
+    faithAudioPlaying = false;
+    syncFaithAudioButton();
+    notify("Tap again to play recitation");
+  });
+}
+
+function setFaithTab(tab, moveFocus = false) {
+  activeFaithTab = ["today", "prayers", "explore", "saved"].includes(tab) ? tab : "today";
+  const tabGroup = $("#faith-tabs");
+  const buttons = [...document.querySelectorAll("[data-faith-tab]")];
+  slideChoice(tabGroup, buttons, activeFaithTab, "faithTab");
+  buttons.forEach((btn) => {
+    const selected = btn.dataset.faithTab === activeFaithTab;
+    btn.setAttribute("aria-selected", String(selected));
+    btn.tabIndex = selected ? 0 : -1;
+    if (selected && moveFocus) btn.focus();
+  });
+  $("#faith-today-panel").hidden = activeFaithTab !== "today";
+  $("#faith-prayers-panel").hidden = activeFaithTab !== "prayers";
+  $("#faith-explore-panel").hidden = activeFaithTab !== "explore";
+  $("#faith-saved-panel").hidden = activeFaithTab !== "saved";
+  if (activeFaithTab !== "today") stopFaithAudio();
+  if (activeFaithTab === "prayers") loadFaithPrayers(false);
+  if (activeFaithTab === "saved") {
+    loadFaithSaved().then(() => renderFaithSaved());
+  }
+}
+
+/* --- Private Per-User Saved Ayahs, Duas & Hadiths --- */
+
+function faithSavedStorageKey() {
+  return `our-days-faith-saved-${currentUserKey()}`;
+}
+
+function isFaithSaved(key) {
+  return faithSavedItems.some((item) => item.key === key);
+}
+
+function pulseButtonPop(btn) {
+  if (!btn || motion.matches) return;
+  btn.classList.remove("is-save-pop");
+  void btn.offsetWidth;
+  btn.classList.add("is-save-pop");
+  setTimeout(() => btn.classList.remove("is-save-pop"), 400);
+}
+
+function syncSingleSaveButton(btn, iconEl, labelEl, saved) {
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", String(saved));
+  if (iconEl) withIcon(iconEl, saved ? "bookmark-filled" : "bookmark");
+  if (labelEl) labelEl.textContent = saved ? "Saved" : "Save";
+}
+
+function syncTodaySaveButtons() {
+  if (currentFaithAyah) {
+    const key = `ayah:${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`;
+    syncSingleSaveButton($("#ayah-save-btn"), $("#ayah-save-icon"), $("#ayah-save-label"), isFaithSaved(key));
+  }
+  const duaIdx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+  const dua = cachedDuasData?.duas?.[duaIdx];
+  if (dua) {
+    const key = `dua:${dua.id}`;
+    syncSingleSaveButton($("#dua-daily-save-btn"), $("#dua-daily-save-icon"), $("#dua-daily-save-label"), isFaithSaved(key));
+  }
+  const hadithIdx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+  const hadith = orderedCompactHadiths()[hadithIdx];
+  if (hadith) {
+    const key = `hadith:${hadith.number || (hadithIdx + 1)}`;
+    syncSingleSaveButton($("#hadith-save-btn"), $("#hadith-save-icon"), $("#hadith-save-label"), isFaithSaved(key));
+  }
+}
+
+async function loadFaithSaved(force = false) {
+  const userKey = currentUserKey();
+  if (!force && faithSavedLoadedFor === userKey) return faithSavedItems;
+  try {
+    const raw = localStorage.getItem(faithSavedStorageKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    faithSavedItems = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    faithSavedItems = [];
+  }
+  faithSavedLoadedFor = userKey;
+  syncTodaySaveButtons();
+
+  if (cloudMode && cloudUser && navigator.onLine !== false) {
+    try {
+      const res = await apiFetch("/api/faith/saved");
+      if (Array.isArray(res?.items)) {
+        faithSavedItems = res.items;
+        try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
+        syncTodaySaveButtons();
+      }
+    } catch {}
+  }
+  return faithSavedItems;
+}
+
+async function toggleFaithSaved(item, triggerBtn = null) {
+  if (!item?.key) return;
+  triggerHaptic();
+  if (triggerBtn) pulseButtonPop(triggerBtn);
+  const existed = isFaithSaved(item.key);
+  if (existed) {
+    faithSavedItems = faithSavedItems.filter((x) => x.key !== item.key);
+  } else {
+    faithSavedItems = [{ ...item, createdAt: new Date().toISOString() }, ...faithSavedItems.filter((x) => x.key !== item.key)];
+  }
+  try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
+  syncTodaySaveButtons();
+  if (activeFaithTab === "saved") renderFaithSaved();
+  notify(existed ? "Removed from Saved" : "Saved to your Faith list");
+
+  if (cloudMode && cloudUser && navigator.onLine !== false) {
+    try {
+      if (existed) {
+        await apiFetch(`/api/faith/saved/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+      } else {
+        await apiFetch("/api/faith/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item)
+        });
+      }
+    } catch {}
+  }
+}
+
+function renderFaithSaved() {
+  const listEl = $("#faith-saved-list");
+  if (!listEl) return;
+  document.querySelectorAll("[data-saved-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.savedFilter === faithSavedFilter));
+  });
+
+  const filtered = faithSavedItems.filter((item) => faithSavedFilter === "all" || item.kind === faithSavedFilter);
+  listEl.replaceChildren();
+
+  if (!filtered.length) {
+    const empty = element("div", "saved-empty-card");
+    empty.append(
+      element("strong", "", faithSavedItems.length ? "Nothing in this category yet" : "Nothing saved yet"),
+      element("p", "", "Tap Save on any Ayah, Dua, or Hadith to keep it privately here for yourself.")
+    );
+    listEl.append(empty);
+    return;
+  }
+
+  for (const item of filtered) {
+    const card = element("article", "saved-card");
+    const head = element("div", "saved-card-head");
+    const kindLabel = item.kind === "ayah" ? "Ayah" : item.kind === "dua" ? "Dua" : "Hadith";
+    head.append(
+      element("span", "ayah-theme-badge", kindLabel),
+      element("span", "ayah-reference", item.subtitle || "")
+    );
+    card.append(head);
+
+    if (item.title && item.kind !== "hadith") {
+      card.append(element("h3", "saved-card-title", item.title));
+    }
+
+    let arabicEl = null;
+    if (item.arabic) {
+      arabicEl = element("p", "guide-arabic", item.arabic);
+      arabicEl.dir = "rtl";
+      arabicEl.lang = "ar";
+      if (item.kind === "hadith") arabicEl.hidden = true;
+      card.append(arabicEl);
+    }
+
+    let translitEl = null;
+    if (item.transliteration) {
+      translitEl = element("p", "guide-translit", item.transliteration);
+      translitEl.hidden = true;
+      card.append(translitEl);
+    }
+
+    if (item.translation) {
+      card.append(element("p", item.kind === "hadith" ? "hadith-text" : "guide-meaning", item.kind === "hadith" ? item.translation : `“${item.translation}”`));
+    }
+
+    const actions = element("div", "ayah-controls");
+    if (item.audioUrl) {
+      const playBtn = element("button", "subtle ayah-tool-btn");
+      playBtn.type = "button";
+      playBtn.dataset.guidePlay = item.audioUrl;
+      playBtn.setAttribute("aria-pressed", "false");
+      playBtn.append(withIcon(element("span"), "play"), element("span", "", "Listen"));
+      playBtn.addEventListener("click", () => toggleGuideAudio(item.audioUrl, playBtn));
+      actions.append(playBtn);
+    }
+    if (arabicEl && item.kind === "hadith") {
+      const arBtn = element("button", "subtle ayah-tool-btn", "Arabic");
+      arBtn.type = "button";
+      arBtn.setAttribute("aria-pressed", "false");
+      arBtn.addEventListener("click", () => {
+        const next = arabicEl.hidden;
+        arabicEl.hidden = !next;
+        if (next) {
+          arabicEl.classList.remove("faith-reveal-in");
+          void arabicEl.offsetWidth;
+          arabicEl.classList.add("faith-reveal-in");
+        }
+        arBtn.setAttribute("aria-pressed", String(next));
+      });
+      actions.append(arBtn);
+    }
+    if (translitEl) {
+      const trBtn = element("button", "subtle ayah-tool-btn", "Pronunciation");
+      trBtn.type = "button";
+      trBtn.setAttribute("aria-pressed", "false");
+      trBtn.addEventListener("click", () => {
+        const next = translitEl.hidden;
+        translitEl.hidden = !next;
+        if (next) {
+          translitEl.classList.remove("faith-reveal-in");
+          void translitEl.offsetWidth;
+          translitEl.classList.add("faith-reveal-in");
+        }
+        trBtn.setAttribute("aria-pressed", String(next));
+      });
+      actions.append(trBtn);
+    }
+    const copyBtn = element("button", "subtle ayah-tool-btn");
+    copyBtn.type = "button";
+    copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy"));
+    copyBtn.addEventListener("click", () => {
+      const text = [item.title, item.arabic, item.translation].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Copied")).catch(() => notify("Could not copy right now"));
+    });
+    const removeBtn = element("button", "subtle ayah-tool-btn");
+    removeBtn.type = "button";
+    removeBtn.setAttribute("aria-pressed", "true");
+    removeBtn.append(withIcon(element("span"), "bookmark-filled"), element("span", "", "Saved"));
+    removeBtn.addEventListener("click", () => toggleFaithSaved(item, removeBtn));
+
+    actions.append(copyBtn, removeBtn);
+    card.append(actions);
+    listEl.append(card);
+  }
+}
+
+function renderFaithExplore() {
+  const grid = $("#faith-explore-grid");
+  if (!grid || grid.children.length) return;
+  for (const card of FAITH_EXPLORE_CARDS) {
+    const article = element("article", "explore-card");
+    const head = element("div", "explore-card-head");
+    head.append(
+      element("span", "explore-provider", card.tag),
+      element("h2", "", card.title)
+    );
+    const intro = element("p", "explore-intro", card.intro);
+    const tryBox = element("div", "explore-try-box");
+    tryBox.append(
+      element("strong", "", "One small thing to try"),
+      element("p", "", card.tryThis)
+    );
+    const btn = element("button", "subtle explore-link");
+    btn.type = "button";
+    btn.dataset.openGuide = card.id;
+    btn.append(element("span", "", card.cta), withIcon(element("span"), "arrow-right"));
+    article.append(head, intro, tryBox, btn);
+    grid.append(article);
+  }
+}
+
+async function fetchSurahData(surahNum) {
+  if (cachedSurahs.has(surahNum)) return cachedSurahs.get(surahNum);
+  const cacheKey = `${FAITH_CACHE_PREFIX}surah:${surahNum}`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (saved?.ayahs?.length) {
+      cachedSurahs.set(surahNum, saved);
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch(`/api/faith/surah?surah=${surahNum}`);
+  } else {
+    const [res, indoRes] = await Promise.all([
+      fetch(
+        `https://api.alquran.cloud/v1/surah/${surahNum}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+        { headers: { Accept: "application/json" } }
+      ),
+      fetch(
+        `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surahNum}.json`,
+        { headers: { Accept: "application/json" } }
+      ).catch(() => null)
+    ]);
+    if (!res.ok) throw new Error("Couldn’t load this surah right now.");
+    const json = await res.json();
+    const indoJson = indoRes?.ok ? await indoRes.json().catch(() => null) : null;
+    const editions = Array.isArray(json?.data) ? json.data : [];
+    const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+    const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+    const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+    const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+    if (!arabicEd?.ayahs?.length || !englishEd?.ayahs?.length) {
+      throw new Error("Couldn’t load this surah right now.");
+    }
+    const indoByVerse = new Map();
+    for (const v of indoJson?.chapter ?? []) {
+      if (v?.verse && v?.text) indoByVerse.set(Number(v.verse), String(v.text));
+    }
+    payload = {
+      surahNumber: Number(arabicEd.number) || surahNum,
+      surahNameArabic: arabicEd.name || "",
+      surahNameEnglish: arabicEd.englishName || `Surah ${surahNum}`,
+      surahNameMeaning: arabicEd.englishNameTranslation || "",
+      ayahCount: arabicEd.ayahs.length,
+      ayahs: arabicEd.ayahs.map((a, i) => {
+        const num = Number(a.numberInSurah) || (i + 1);
+        return {
+          numberInSurah: num,
+          arabic: indoByVerse.get(num) || a.text || "",
+          translation: englishEd.ayahs[i]?.text || "",
+          transliteration: translitEd?.ayahs?.[i]?.text || "",
+          audioUrl: audioEd?.ayahs?.[i]?.audio || ""
+        };
+      })
+    };
+  }
+  cachedSurahs.set(surahNum, payload);
+  try { localStorage.setItem(cacheKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+async function fetchDuasData() {
+  if (cachedDuasData) return cachedDuasData;
+  const cacheKey = `${FAITH_CACHE_PREFIX}duas:all`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (saved?.duas?.length) {
+      cachedDuasData = saved;
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch("/api/faith/duas");
+  } else {
+    const res = await fetch("https://ummahapi.com/api/duas", { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error("Couldn’t load duas right now.");
+    const json = await res.json();
+    const rawData = json?.data;
+    if (!Array.isArray(rawData?.duas)) throw new Error("Couldn’t load duas right now.");
+    payload = {
+      categories: (rawData.categories ?? []).map((c) => ({
+        id: String(c.id || ""),
+        name: String(c.name || ""),
+        count: Number(c.count) || 0
+      })),
+      duas: rawData.duas.map((d) => ({
+        id: d.id,
+        category: String(d.category || ""),
+        title: String(d.title || ""),
+        arabic: String(d.arabic || ""),
+        transliteration: String(d.transliteration || ""),
+        translation: String(d.translation || ""),
+        repeat: Number(d.repeat) || 1
+      }))
+    };
+  }
+  cachedDuasData = payload;
+  try { localStorage.setItem(cacheKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+function renderSurahInSheet(surahData, highlightAyah = 0, withFatihahNotes = false) {
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+  $("#faith-guide-heading").textContent = withFatihahNotes
+    ? "Understanding Al-Fatihah"
+    : `Surah ${surahData.surahNameEnglish}`;
+  $("#faith-guide-subtitle").textContent = `${surahData.surahNameMeaning ? `${surahData.surahNameMeaning} · ` : ""}${surahData.ayahCount} verses`;
+
+  const toolbar = element("div", "guide-toolbar");
+  const repeatBtn = element("button", "subtle ayah-tool-btn");
+  repeatBtn.type = "button";
+  repeatBtn.setAttribute("aria-pressed", String(guideRepeatAudio));
+  repeatBtn.append(withIcon(element("span"), "repeat"), element("span", "", guideRepeatAudio ? "Repeat ayah: On" : "Repeat ayah"));
+  repeatBtn.addEventListener("click", () => {
+    guideRepeatAudio = !guideRepeatAudio;
+    repeatBtn.setAttribute("aria-pressed", String(guideRepeatAudio));
+    repeatBtn.querySelector("span:last-child").textContent = guideRepeatAudio ? "Repeat ayah: On" : "Repeat ayah";
+    if (guideAudio) guideAudio.loop = guideRepeatAudio;
+  });
+
+  let showTranslit = withFatihahNotes;
+  const translitToggle = element("button", "subtle ayah-tool-btn", "Pronunciation");
+  translitToggle.type = "button";
+  translitToggle.setAttribute("aria-pressed", String(showTranslit));
+  translitToggle.addEventListener("click", () => {
+    showTranslit = !showTranslit;
+    translitToggle.setAttribute("aria-pressed", String(showTranslit));
+    body.querySelectorAll(".surah-translit-line").forEach((el) => { el.hidden = !showTranslit; });
+  });
+  toolbar.append(repeatBtn, translitToggle);
+  body.append(toolbar);
+
+  let highlightNode = null;
+  surahData.ayahs.forEach((a, idx) => {
+    const isTarget = highlightAyah && a.numberInSurah === highlightAyah;
+    const card = element("article", `surah-ayah-card${isTarget ? " is-highlighted" : ""}`);
+    if (isTarget) highlightNode = card;
+
+    const head = element("div", "surah-ayah-head");
+    head.append(
+      element("span", "ayah-reference", `${surahData.surahNumber}:${a.numberInSurah}`),
+      isTarget ? element("span", "ayah-theme-badge", "Today’s ayah") : element("span", "", "")
+    );
+
+    const arabic = element("p", "guide-arabic");
+    arabic.dir = "rtl";
+    arabic.lang = "ar";
+    arabic.append(
+      document.createTextNode(a.arabic),
+      element("span", "ayah-end-ornament", ` ﴿${toArabicDigits(a.numberInSurah)}﴾`)
+    );
+
+    const translit = element("p", "guide-translit surah-translit-line", a.transliteration || "");
+    translit.hidden = !showTranslit || !a.transliteration;
+
+    const meaning = element("p", "guide-meaning", a.translation);
+
+    const actions = element("div", "surah-ayah-actions");
+    if (a.audioUrl) {
+      const playBtn = element("button", "subtle");
+      playBtn.type = "button";
+      playBtn.dataset.guidePlay = a.audioUrl;
+      playBtn.setAttribute("aria-pressed", "false");
+      playBtn.append(withIcon(element("span"), "play"), element("span", "", "Listen"));
+      playBtn.addEventListener("click", () => toggleGuideAudio(a.audioUrl, playBtn));
+      actions.append(playBtn);
+    }
+    const saveItem = {
+      key: `ayah:${surahData.surahNumber}:${a.numberInSurah}`,
+      kind: "ayah",
+      title: `Surah ${surahData.surahNameEnglish}`,
+      subtitle: `${surahData.surahNumber}:${a.numberInSurah}`,
+      arabic: a.arabic,
+      transliteration: a.transliteration || "",
+      translation: a.translation,
+      audioUrl: a.audioUrl || ""
+    };
+    const saveBtn = element("button", "subtle");
+    saveBtn.type = "button";
+    const saveIcon = element("span");
+    const saveLbl = element("span");
+    saveBtn.append(saveIcon, saveLbl);
+    syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+    saveBtn.addEventListener("click", async () => {
+      await toggleFaithSaved(saveItem, saveBtn);
+      syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+    });
+
+    const copyBtn = element("button", "subtle");
+    copyBtn.type = "button";
+    copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy"));
+    copyBtn.addEventListener("click", () => {
+      const text = `${a.arabic}\n\n“${a.translation}”\n— Surah ${surahData.surahNameEnglish} (${surahData.surahNumber}:${a.numberInSurah})`;
+      navigator.clipboard?.writeText(text).then(() => notify("Ayah copied")).catch(() => notify("Could not copy right now"));
+    });
+    actions.append(saveBtn, copyBtn);
+
+    card.append(head, arabic, translit, meaning);
+    if (withFatihahNotes && FATIHAH_REFLECTIONS[idx]) {
+      card.append(element("p", "guide-reflection", FATIHAH_REFLECTIONS[idx]));
+    }
+    card.append(actions);
+    body.append(card);
+  });
+
+  if (highlightNode) {
+    requestAnimationFrame(() => highlightNode.scrollIntoView({ block: "center", behavior: "instant" }));
+  }
+}
+
+async function openSurahReader(surahNum, highlightAyah = 0, withFatihahNotes = false) {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = withFatihahNotes ? "Understanding Al-Fatihah" : `Surah ${surahNum}`;
+  $("#faith-guide-subtitle").textContent = "Loading verses…";
+  const body = $("#faith-guide-body");
+  body.replaceChildren(element("p", "settings-note", "Loading verses…"));
+  openDialog(faithGuideDialog);
+  try {
+    const data = await fetchSurahData(surahNum);
+    renderSurahInSheet(data, highlightAyah, withFatihahNotes);
+  } catch (err) {
+    body.replaceChildren(
+      element("p", "settings-note", err?.message || "Couldn’t load this surah right now."),
+      (() => {
+        const retry = element("button", "primary", "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", () => openSurahReader(surahNum, highlightAyah, withFatihahNotes));
+        return retry;
+      })()
+    );
+  }
+}
+
+function openSalahGuide() {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = "Finding focus in salah";
+  $("#faith-guide-subtitle").textContent = "Postures, words, and calm rhythm";
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+
+  const callout = element("div", "guide-callout");
+  callout.append(
+    element("strong", "", "One small thing to try"),
+    element("p", "", "Before saying Allahu Akbar, take one quiet breath and remind yourself who you are standing in front of.")
+  );
+  body.append(callout);
+
+  SALAH_STEPS.forEach((step, idx) => {
+    const card = element("article", "guide-step-card");
+    const head = element("div", "guide-step-head");
+    const titleWrap = element("div", "guide-step-title-wrap");
+    titleWrap.append(element("span", "guide-step-num", String(idx + 1)), element("h3", "", step.title));
+    head.append(titleWrap);
+    card.append(head, element("p", "guide-step-text", step.text));
+    if (step.arabic) {
+      const ar = element("p", "guide-arabic", step.arabic);
+      ar.dir = "rtl";
+      ar.lang = "ar";
+      card.append(ar);
+    }
+    if (step.translit) card.append(element("p", "guide-translit", step.translit));
+    if (step.meaning) card.append(element("p", "guide-meaning", `“${step.meaning}”`));
+    body.append(card);
+  });
+
+  openDialog(faithGuideDialog);
+}
+
+function openWuduGuide() {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = "Wudu, step by step";
+  $("#faith-guide-subtitle").textContent = "Tap steps to follow along";
+  const body = $("#faith-guide-body");
+
+  const renderSteps = () => {
+    body.replaceChildren();
+    const callout = element("div", "guide-callout");
+    callout.append(
+      element("strong", "", "One small thing to try"),
+      element("p", "", "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.")
+    );
+    body.append(callout);
+
+    if (wuduCheckedSteps.size > 0) {
+      const resetRow = element("div", "guide-toolbar");
+      resetRow.append(element("span", "ayah-reference", `${wuduCheckedSteps.size} of ${WUDU_STEPS.length} done`));
+      const resetBtn = element("button", "text-button", "Reset checklist");
+      resetBtn.type = "button";
+      resetBtn.addEventListener("click", () => {
+        wuduCheckedSteps.clear();
+        renderSteps();
+      });
+      resetRow.append(resetBtn);
+      body.append(resetRow);
+    }
+
+    WUDU_STEPS.forEach((step, idx) => {
+      const checked = wuduCheckedSteps.has(idx);
+      const card = element("article", `guide-step-card${checked ? " is-checked" : ""}`);
+      const head = element("div", "guide-step-head");
+      const titleWrap = element("div", "guide-step-title-wrap");
+      titleWrap.append(element("span", "guide-step-num", String(idx + 1)), element("h3", "", step.title));
+      const checkBtn = withIcon(element("button", "guide-check-btn"), "check");
+      checkBtn.type = "button";
+      checkBtn.setAttribute("aria-label", checked ? `Unmark step ${idx + 1}` : `Mark step ${idx + 1} complete`);
+      checkBtn.setAttribute("aria-pressed", String(checked));
+      checkBtn.addEventListener("click", () => {
+        if (wuduCheckedSteps.has(idx)) wuduCheckedSteps.delete(idx);
+        else wuduCheckedSteps.add(idx);
+        renderSteps();
+      });
+      head.append(titleWrap, checkBtn);
+      card.append(head, element("p", "guide-step-text", step.text));
+      if (step.arabic) {
+        const ar = element("p", "guide-arabic", step.arabic);
+        ar.dir = "rtl";
+        ar.lang = "ar";
+        card.append(ar);
+      }
+      if (step.translit) card.append(element("p", "guide-translit", step.translit));
+      if (step.meaning) card.append(element("p", "guide-meaning", `“${step.meaning}”`));
+      body.append(card);
+    });
+  };
+
+  renderSteps();
+  openDialog(faithGuideDialog);
+}
+
+function renderDuasSheet(data) {
+  const body = $("#faith-guide-body");
+  body.replaceChildren();
+  $("#faith-guide-subtitle").textContent = `${data.duas.length} everyday duas · Arabic, pronunciation & meaning`;
+
+  const searchWrap = element("div", "search-input-wrap");
+  const searchInput = element("input");
+  searchInput.type = "search";
+  searchInput.placeholder = "Search duas (e.g. sleep, travel, anxiety, morning)…";
+  searchInput.value = duaSearchQuery;
+  searchWrap.append(withIcon(element("span"), "search"), searchInput);
+  body.append(searchWrap);
+
+  const catStrip = element("div", "dua-cat-strip");
+  catStrip.setAttribute("role", "group");
+  catStrip.setAttribute("aria-label", "Dua categories");
+  const allCategories = [{ id: "all", name: "All" }, ...data.categories.slice(0, 14)];
+
+  const listWrap = element("div", "faith-inner");
+
+  const renderCards = () => {
+    catStrip.replaceChildren();
+    for (const cat of allCategories) {
+      const chip = element("button", "chip", cat.name);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(activeDuaCategory === cat.id));
+      chip.addEventListener("click", () => {
+        activeDuaCategory = cat.id;
+        renderCards();
+      });
+      catStrip.append(chip);
+    }
+
+    const q = duaSearchQuery.trim().toLowerCase();
+    const filtered = data.duas.filter((d) => {
+      if (activeDuaCategory !== "all" && d.category !== activeDuaCategory) return false;
+      if (!q) return true;
+      return `${d.title} ${d.translation} ${d.transliteration} ${d.category}`.toLowerCase().includes(q);
+    });
+
+    listWrap.replaceChildren();
+    if (!filtered.length) {
+      listWrap.append(element("p", "settings-note", "No matching duas found."));
+      return;
+    }
+
+    for (const dua of filtered.slice(0, 40)) {
+      const card = element("article", "dua-card");
+      const head = element("div", "dua-card-head");
+      head.append(element("h3", "", dua.title));
+      if (dua.repeat > 1) head.append(element("span", "dua-repeat-pill", `${dua.repeat}×`));
+      card.append(head);
+
+      if (dua.arabic) {
+        const ar = element("p", "guide-arabic", dua.arabic);
+        ar.dir = "rtl";
+        ar.lang = "ar";
+        card.append(ar);
+      }
+      if (dua.transliteration) card.append(element("p", "guide-translit", dua.transliteration));
+      if (dua.translation) card.append(element("p", "guide-meaning", `“${dua.translation}”`));
+
+      const actions = element("div", "dua-card-actions");
+      const saveItem = {
+        key: `dua:${dua.id}`,
+        kind: "dua",
+        title: dua.title,
+        subtitle: dua.repeat > 1 ? `${dua.repeat}×` : "Everyday dua",
+        arabic: dua.arabic || "",
+        transliteration: dua.transliteration || "",
+        translation: dua.translation || "",
+        audioUrl: ""
+      };
+      const saveBtn = element("button", "subtle");
+      saveBtn.type = "button";
+      const saveIcon = element("span");
+      const saveLbl = element("span");
+      saveBtn.append(saveIcon, saveLbl);
+      syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+      saveBtn.addEventListener("click", async () => {
+        await toggleFaithSaved(saveItem, saveBtn);
+        syncSingleSaveButton(saveBtn, saveIcon, saveLbl, isFaithSaved(saveItem.key));
+      });
+      const copyBtn = element("button", "subtle");
+      copyBtn.type = "button";
+      copyBtn.append(withIcon(element("span"), "copy"), element("span", "", "Copy dua"));
+      copyBtn.addEventListener("click", () => {
+        const text = [dua.title, dua.arabic, dua.transliteration, dua.translation].filter(Boolean).join("\n\n");
+        navigator.clipboard?.writeText(text).then(() => notify("Dua copied")).catch(() => notify("Could not copy right now"));
+      });
+      actions.append(saveBtn, copyBtn);
+      card.append(actions);
+      listWrap.append(card);
+    }
+  };
+
+  searchInput.addEventListener("input", () => {
+    duaSearchQuery = searchInput.value;
+    renderCards();
+  });
+
+  body.append(catStrip, listWrap);
+  renderCards();
+}
+
+async function openDuasLibrary() {
+  stopFaithAudio();
+  stopGuideAudio();
+  activeDuaCategory = "all";
+  duaSearchQuery = "";
+  $("#faith-guide-heading").textContent = "Duas for everyday life";
+  $("#faith-guide-subtitle").textContent = "Loading duas…";
+  const body = $("#faith-guide-body");
+  body.replaceChildren(element("p", "settings-note", "Loading everyday duas…"));
+  openDialog(faithGuideDialog);
+  try {
+    const data = await fetchDuasData();
+    renderDuasSheet(data);
+  } catch (err) {
+    body.replaceChildren(
+      element("p", "settings-note", err?.message || "Couldn’t load duas right now."),
+      (() => {
+        const retry = element("button", "primary", "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", openDuasLibrary);
+        return retry;
+      })()
+    );
+  }
+}
+
+function openFaithGuide(id) {
+  if (id === "fatihah") openSurahReader(1, 0, true);
+  else if (id === "salah") openSalahGuide();
+  else if (id === "wudu") openWuduGuide();
+  else if (id === "duas") openDuasLibrary();
+}
+
+function renderFaithAyah(data, entry, slideDir = 0) {
+  currentFaithAyah = data;
+  loadedFaithDayKey = data.dayKey || faithUkDayKey();
+  $("#faith-loading").hidden = true;
+  $("#faith-error-box").hidden = true;
+  const card = $("#ayah-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#ayah-theme-badge").textContent = faithAyahOffset === 0 ? `Today · ${entry.theme}` : entry.theme;
+    const resetBtn = $("#ayah-today-reset");
+    if (resetBtn) resetBtn.hidden = faithAyahOffset === 0;
+    $("#ayah-reference").textContent = `${data.surahNumber}:${data.ayahNumber}`;
+
+    const arabicEl = $("#ayah-arabic");
+    arabicEl.replaceChildren(
+      document.createTextNode(data.arabic),
+      element("span", "ayah-end-ornament", ` ﴿${toArabicDigits(data.ayahNumber)}﴾`)
+    );
+
+    const translitEl = $("#ayah-transliteration");
+    const translitBtn = $("#ayah-translit-btn");
+    if (data.transliteration) {
+      translitEl.textContent = data.transliteration;
+      translitEl.hidden = true;
+      translitBtn.hidden = false;
+      translitBtn.setAttribute("aria-pressed", "false");
+    } else {
+      translitEl.hidden = true;
+      translitBtn.hidden = true;
+    }
+
+    $("#ayah-translation").textContent = `“${data.translation}”`;
+    $("#ayah-credit").textContent = `Surah ${data.surahNameEnglish} · Ayah ${data.ayahNumber}`;
+
+    const audioBtn = $("#ayah-audio-btn");
+    audioBtn.hidden = !data.audioUrl;
+    stopFaithAudio();
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function fetchFaithDailyDirect(surah, ayah, dayKey) {
+  const [res, indoRes] = await Promise.all([
+    fetch(
+      `https://api.alquran.cloud/v1/ayah/${surah}:${ayah}/editions/quran-uthmani,en.sahih,en.transliteration,ar.alafasy`,
+      { headers: { Accept: "application/json" } }
+    ),
+    fetch(
+      `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/ara-quranindopak/${surah}/${ayah}.json`,
+      { headers: { Accept: "application/json" } }
+    ).catch(() => null)
+  ]);
+  if (!res.ok) throw new Error("Couldn’t load today’s ayah right now.");
+  const json = await res.json();
+  const indoJson = indoRes?.ok ? await indoRes.json().catch(() => null) : null;
+  const editions = Array.isArray(json?.data) ? json.data : [];
+  const arabicEd = editions.find((e) => e?.edition?.identifier === "quran-uthmani");
+  const englishEd = editions.find((e) => e?.edition?.identifier === "en.sahih");
+  const translitEd = editions.find((e) => e?.edition?.identifier === "en.transliteration");
+  const audioEd = editions.find((e) => e?.edition?.identifier === "ar.alafasy");
+  const arabicText = indoJson?.text || arabicEd?.text || "";
+  if (!arabicText || !englishEd?.text) {
+    throw new Error("Couldn’t load today’s ayah right now.");
+  }
+  return {
+    surahNumber: Number(arabicEd?.surah?.number) || surah,
+    ayahNumber: Number(arabicEd?.numberInSurah) || ayah,
+    surahNameArabic: arabicEd?.surah?.name || "",
+    surahNameEnglish: arabicEd?.surah?.englishName || englishEd.surah?.englishName || `Surah ${surah}`,
+    surahNameMeaning: arabicEd?.surah?.englishNameTranslation || "",
+    arabic: arabicText,
+    translation: englishEd.text,
+    transliteration: translitEd?.text || "",
+    audioUrl: audioEd?.audio || "",
+    dayKey
+  };
+}
+
+async function fetchFaithAyahByRef(surah, ayah, dayKey) {
+  const memKey = `${surah}:${ayah}`;
+  if (cachedAyahs.has(memKey)) return { ...cachedAyahs.get(memKey), dayKey };
+  const lsKey = `${FAITH_CACHE_PREFIX}ayah:${memKey}`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+    if (saved?.arabic && saved?.translation) {
+      cachedAyahs.set(memKey, saved);
+      return { ...saved, dayKey };
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch(`/api/faith/daily?surah=${surah}&ayah=${ayah}`);
+  } else {
+    payload = await fetchFaithDailyDirect(surah, ayah, dayKey);
+  }
+  cachedAyahs.set(memKey, payload);
+  try { localStorage.setItem(lsKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+async function loadFaithDaily(force = false, slideDir = 0) {
+  if ($("#app-shell").hidden) return;
+  const now = new Date();
+  const dayKey = faithUkDayKey(now);
+  const datePill = $("#faith-date-label");
+  if (datePill) datePill.textContent = `${FAITH_UK_PRETTY_FMT.format(now)} · UK`;
+
+  if (loadedFaithDayKey && loadedFaithDayKey !== dayKey) {
+    faithAyahOffset = 0;
+    hadithOffset = 0;
+    duaDailyOffset = 0;
+  }
+
+  const entry = faithDailyEntryFor(dayKey, faithAyahOffset);
+  if (!force && !slideDir && currentFaithAyah && loadedFaithDayKey === dayKey && currentFaithAyah.surahNumber === entry.surah && currentFaithAyah.ayahNumber === entry.ayah) {
+    return;
+  }
+
+  const memKey = `${entry.surah}:${entry.ayah}`;
+  if (!force && cachedAyahs.has(memKey)) {
+    renderFaithAyah({ ...cachedAyahs.get(memKey), dayKey }, entry, slideDir);
+    return;
+  }
+
+  if (faithFetchInFlight) return;
+  faithFetchInFlight = true;
+  if (!slideDir) {
+    $("#ayah-card").hidden = true;
+    $("#faith-error-box").hidden = true;
+    $("#faith-loading").hidden = false;
+  }
+
+  try {
+    const payload = await fetchFaithAyahByRef(entry.surah, entry.ayah, dayKey);
+    renderFaithAyah(payload, entry, slideDir);
+    // Quietly pre-warm the next ayah so swiping feels instant
+    const nextEntry = faithDailyEntryFor(dayKey, faithAyahOffset + 1);
+    fetchFaithAyahByRef(nextEntry.surah, nextEntry.ayah, dayKey).catch(() => {});
+  } catch {
+    $("#faith-loading").hidden = true;
+    $("#ayah-card").hidden = true;
+    $("#faith-error-text").textContent = "Please check your connection and try again, or spend a few minutes in Explore.";
+    $("#faith-error-box").hidden = false;
+  } finally {
+    faithFetchInFlight = false;
+  }
+}
+
+function stepFaithAyah(step) {
+  faithAyahOffset += step;
+  loadFaithDaily(false, step);
+}
+
+/* --- Swipeable Hadith of the Day --- */
+
+async function fetchHadithsData() {
+  if (cachedHadithsData) return cachedHadithsData;
+  const lsKey = `${FAITH_CACHE_PREFIX}hadiths:nawawi`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+    if (saved?.hadiths?.length) {
+      cachedHadithsData = saved;
+      return saved;
+    }
+  } catch {}
+
+  let payload;
+  if (cloudMode && cloudUser) {
+    payload = await apiFetch("/api/faith/hadiths");
+  } else {
+    const [enRes, arRes] = await Promise.all([
+      fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-nawawi.min.json", { headers: { Accept: "application/json" } }),
+      fetch("https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-nawawi.min.json", { headers: { Accept: "application/json" } })
+    ]);
+    if (!enRes.ok) throw new Error("Couldn’t load hadiths right now.");
+    const enJson = await enRes.json();
+    const arJson = arRes.ok ? await arRes.json() : null;
+    const cleanHadith = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arByNum = new Map();
+    for (const h of arJson?.hadiths ?? []) {
+      if (h?.hadithnumber && h?.text) arByNum.set(Number(h.hadithnumber), cleanHadith(h.text));
+    }
+    const hadiths = (enJson?.hadiths ?? [])
+      .filter((h) => h?.text && cleanHadith(h.text).length > 12)
+      .map((h) => ({
+        number: Number(h.hadithnumber) || 0,
+        english: cleanHadith(h.text),
+        arabic: arByNum.get(Number(h.hadithnumber)) || ""
+      }));
+    if (!hadiths.length) throw new Error("Couldn’t load hadiths right now.");
+    payload = { total: hadiths.length, hadiths };
+  }
+  cachedHadithsData = payload;
+  try { localStorage.setItem(lsKey, JSON.stringify(payload)); } catch {}
+  return payload;
+}
+
+function orderedCompactHadiths() {
+  const raw = cachedHadithsData?.hadiths ?? [];
+  // Prefer concise, crisp hadiths (<= 460 chars) in the swipe deck while still keeping longer ones readable
+  const concise = raw.filter((h) => (h.english || "").length <= 460);
+  const longer = raw.filter((h) => (h.english || "").length > 460);
+  return concise.length >= 12 ? [...concise, ...longer] : raw;
+}
+
+function renderDailyHadith(slideDir = 0) {
+  const list = orderedCompactHadiths();
+  if (!list.length) return;
+  const dayIdx = faithCivilDayIndex();
+  const len = list.length;
+  const idx = (((dayIdx + hadithOffset) % len) + len) % len;
+  const item = list[idx];
+
+  $("#hadith-loading").hidden = true;
+  $("#hadith-error-box").hidden = true;
+  const card = $("#hadith-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#hadith-heading").textContent = hadithOffset === 0 ? "Hadith of the day" : "Hadith";
+    $("#hadith-today-reset").hidden = hadithOffset === 0;
+    $("#hadith-counter").textContent = `#${item.number || (idx + 1)}`;
+
+    const cleanHtml = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
+    const arEl = $("#hadith-arabic");
+    const arBtn = $("#hadith-arabic-btn");
+    const cleanAr = cleanHtml(item.arabic);
+    if (cleanAr) {
+      arEl.textContent = cleanAr;
+      arEl.hidden = true;
+      arBtn.hidden = false;
+      arBtn.setAttribute("aria-pressed", "false");
+    } else {
+      arEl.hidden = true;
+      arBtn.hidden = true;
+    }
+
+    $("#hadith-text").textContent = cleanHtml(item.english);
+    $("#hadith-ref").textContent = `Hadith ${item.number || (idx + 1)} of ${len}`;
+    card.dataset.currentHadithIdx = String(idx);
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function loadDailyHadith() {
+  if ($("#app-shell").hidden) return;
+  if (cachedHadithsData?.hadiths?.length) {
+    renderDailyHadith(0);
+    return;
+  }
+  $("#hadith-card").hidden = true;
+  $("#hadith-error-box").hidden = true;
+  $("#hadith-loading").hidden = false;
+  try {
+    await fetchHadithsData();
+    renderDailyHadith(0);
+  } catch {
+    $("#hadith-loading").hidden = true;
+    $("#hadith-error-box").hidden = false;
+  }
+}
+
+function stepDailyHadith(step) {
+  if (!cachedHadithsData?.hadiths?.length) return;
+  hadithOffset += step;
+  renderDailyHadith(step);
+}
+
+/* --- Swipeable Dua of the Day --- */
+
+function renderDailyDua(slideDir = 0) {
+  const list = cachedDuasData?.duas ?? [];
+  if (!list.length) return;
+  const dayIdx = faithCivilDayIndex();
+  const len = list.length;
+  const idx = (((dayIdx + duaDailyOffset) % len) + len) % len;
+  const dua = list[idx];
+
+  $("#dua-daily-loading").hidden = true;
+  $("#dua-daily-error-box").hidden = true;
+  const card = $("#dua-daily-card");
+
+  const apply = () => {
+    card.hidden = false;
+    $("#dua-daily-badge").textContent = duaDailyOffset === 0 ? "Dua of the day" : "Everyday dua";
+    $("#dua-today-reset").hidden = duaDailyOffset === 0;
+    $("#dua-daily-counter").textContent = `${idx + 1} / ${len}`;
+    $("#dua-daily-title").textContent = dua.title;
+
+    const repEl = $("#dua-daily-repeat");
+    if (dua.repeat > 1) {
+      repEl.textContent = `${dua.repeat}×`;
+      repEl.hidden = false;
+    } else {
+      repEl.hidden = true;
+    }
+
+    $("#dua-daily-arabic").textContent = dua.arabic || "";
+    $("#dua-daily-arabic").hidden = !dua.arabic;
+
+    const trEl = $("#dua-daily-translit");
+    const trBtn = $("#dua-daily-translit-btn");
+    if (dua.transliteration) {
+      trEl.textContent = dua.transliteration;
+      trEl.hidden = true;
+      trBtn.hidden = false;
+      trBtn.setAttribute("aria-pressed", "false");
+    } else {
+      trEl.hidden = true;
+      trBtn.hidden = true;
+    }
+
+    $("#dua-daily-meaning").textContent = dua.translation ? `“${dua.translation}”` : "";
+    card.dataset.currentDuaIdx = String(idx);
+    syncTodaySaveButtons();
+  };
+
+  transitionDeckCard(card, slideDir, apply);
+}
+
+async function loadDailyDua() {
+  if ($("#app-shell").hidden) return;
+  if (cachedDuasData?.duas?.length) {
+    renderDailyDua(0);
+    return;
+  }
+  $("#dua-daily-card").hidden = true;
+  $("#dua-daily-error-box").hidden = true;
+  $("#dua-daily-loading").hidden = false;
+  try {
+    await fetchDuasData();
+    renderDailyDua(0);
+  } catch {
+    $("#dua-daily-loading").hidden = true;
+    $("#dua-daily-error-box").hidden = false;
+  }
+}
+
+function stepDailyDua(step) {
+  if (!cachedDuasData?.duas?.length) return;
+  duaDailyOffset += step;
+  renderDailyDua(step);
+}
+
+/* --- Quwwatul Islam Masjid (Preston) Live Prayer Times --- */
+
+const UK_TIME_PARTS_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false
+});
+
+function parseAmPmToSec(str) {
+  const m = String(str || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return -1;
+  let h = Number(m[1]) % 12;
+  const min = Number(m[2]);
+  if (m[3].toUpperCase() === "PM") h += 12;
+  return h * 3600 + min * 60;
+}
+
+function ukNowSeconds() {
+  const parts = UK_TIME_PARTS_FMT.formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === "hour")?.value || 0) % 24;
+  const m = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  const s = Number(parts.find((p) => p.type === "second")?.value || 0);
+  return h * 3600 + m * 60 + s;
+}
+
+function formatCountdownSec(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `in ${h}h ${m}m`;
+  if (m > 0) return `in ${m}m ${sec}s`;
+  return `in ${sec}s`;
+}
+
+function updatePrayerCountdown() {
+  if (!cachedPrayersData?.prayers?.length) return;
+  const prayers = cachedPrayersData.prayers;
+  const nowSec = ukNowSeconds();
+  let nextIdx = -1;
+  let diffSec = 0;
+
+  for (let i = 0; i < prayers.length; i++) {
+    const t = parseAmPmToSec(prayers[i].jamaah);
+    if (t > nowSec) {
+      nextIdx = i;
+      diffSec = t - nowSec;
+      break;
+    }
+  }
+  let isTomorrow = false;
+  if (nextIdx === -1) {
+    nextIdx = 0;
+    isTomorrow = true;
+    const fajrSec = parseAmPmToSec(prayers[0].jamaah);
+    diffSec = (86400 - nowSec) + Math.max(0, fajrSec);
+  }
+
+  const nextP = prayers[nextIdx];
+  $("#prayer-next-label").textContent = isTomorrow ? "Next Jama’ah (Tomorrow)" : "Next Jama’ah";
+  $("#prayer-next-name").textContent = `${nextP.name} · ${nextP.jamaah}`;
+  $("#prayer-next-countdown").textContent = formatCountdownSec(diffSec);
+
+  document.querySelectorAll("#prayer-rows .prayer-row[data-prayer-idx]").forEach((row) => {
+    const isNext = Number(row.dataset.prayerIdx) === nextIdx;
+    row.classList.toggle("is-next", isNext);
+    const tag = row.querySelector(".prayer-row-next-tag");
+    if (tag) tag.hidden = !isNext;
+  });
+}
+
+function renderFaithPrayers(data) {
+  cachedPrayersData = data;
+  $("#prayers-loading").hidden = true;
+  $("#prayers-error-box").hidden = true;
+  $("#prayers-content").hidden = false;
+
+  $("#prayer-hijri").textContent = data.hijri || "";
+  $("#prayer-jumuah-khutbah").textContent = data.jumuah?.khutbah || "12:40 PM";
+  $("#prayer-jumuah-salah").textContent = data.jumuah?.salah || "1:00 PM";
+
+  const rowsEl = $("#prayer-rows");
+  rowsEl.replaceChildren();
+  data.prayers.forEach((p, idx) => {
+    const row = element("div", "prayer-row");
+    row.dataset.prayerIdx = String(idx);
+    const nameWrap = element("span", "prayer-row-name");
+    const ar = element("span", "prayer-row-ar", p.arabic || "");
+    ar.lang = "ar";
+    const en = element("span", "prayer-row-en", p.name);
+    const nextTag = element("span", "prayer-row-next-tag", "Next");
+    nextTag.hidden = true;
+    nameWrap.append(ar, en, nextTag);
+    row.append(
+      nameWrap,
+      element("span", "prayer-time-begins", p.begins),
+      element("span", "prayer-time-jamaah", p.jamaah)
+    );
+    rowsEl.append(row);
+
+    // Insert Sunrise right after Fajr
+    if (idx === 0 && data.sunrise) {
+      const sunRow = element("div", "prayer-row is-sunrise");
+      const sunName = element("span", "prayer-row-name");
+      const sunAr = element("span", "prayer-row-ar", "الشروق");
+      sunAr.lang = "ar";
+      sunName.append(sunAr, element("span", "prayer-row-en", "Sunrise"));
+      sunRow.append(
+        sunName,
+        element("span", "prayer-time-begins", data.sunrise),
+        element("span", "prayer-time-jamaah", "—")
+      );
+      rowsEl.append(sunRow);
+    }
+  });
+
+  updatePrayerCountdown();
+}
+
+let prayersFetchInFlight = false;
+async function loadFaithPrayers(force = false) {
+  if ($("#app-shell").hidden) return;
+  const dayKey = faithUkDayKey();
+  if (!force && cachedPrayersData && cachedPrayersData.dayKey === dayKey) {
+    renderFaithPrayers(cachedPrayersData);
+    return;
+  }
+  const lsKey = `${FAITH_CACHE_PREFIX}prayers:quwwat:${dayKey}`;
+  if (!force) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(lsKey) || "null");
+      if (saved?.prayers?.length >= 5) {
+        renderFaithPrayers(saved);
+        return;
+      }
+    } catch {}
+  }
+
+  if (prayersFetchInFlight) return;
+  prayersFetchInFlight = true;
+  $("#prayers-content").hidden = true;
+  $("#prayers-error-box").hidden = true;
+  $("#prayers-loading").hidden = false;
+  try {
+    const data = await apiFetch("/api/faith/prayers");
+    try { localStorage.setItem(lsKey, JSON.stringify(data)); } catch {}
+    renderFaithPrayers(data);
+  } catch {
+    $("#prayers-loading").hidden = true;
+    $("#prayers-content").hidden = true;
+    $("#prayers-error-box").hidden = false;
+  } finally {
+    prayersFetchInFlight = false;
+  }
 }
 
 /* ------------------------------------------------------------------
    Navigation, Theme & Fixed Unlock Screen (Uses state.anniversary!)
 ------------------------------------------------------------------ */
 
-const NAV_TABS = ["home", "memories", "week", "map"];
+const NAV_TABS = ["home", "memories", "week", "map", "faith"];
 function activePageTab() {
   if (location.hash === "#memories") return "memories";
   if (location.hash === "#week") return "week";
+  if (location.hash === "#faith") return "faith";
   return "home";
 }
 
@@ -3252,23 +6630,37 @@ function updateBottomTabs(activeTab) {
   });
 }
 
+function navigateToTab(tab, focus = true) {
+  const nextHash = tab === "memories" ? "#memories" : tab === "week" ? "#week" : tab === "faith" ? "#faith" : "";
+  const nextUrl = location.pathname + location.search + nextHash;
+  if ((location.hash || "") !== nextHash) {
+    history.replaceState(null, "", nextUrl);
+  }
+  showCurrentPage(focus);
+}
+
 let lastPageTab = null;
 function showCurrentPage(focus = false) {
   const page = activePageTab();
   const homeEl = $("#home");
   const memEl = $("#memories");
   const weekEl = $("#week");
+  const faithEl = $("#faith");
   homeEl.hidden = page !== "home";
   memEl.hidden = page !== "memories";
   weekEl.hidden = page !== "week";
+  faithEl.hidden = page !== "faith";
   document.body.classList.toggle("on-home", page === "home");
   updateBottomTabs(mapDialog.open ? "map" : page);
 
   const fab = $("#fab-add");
-  if (fab) fab.setAttribute("aria-label", page === "week" ? "Add to week" : "Add memory");
+  if (fab) {
+    fab.hidden = page === "faith";
+    fab.setAttribute("aria-label", page === "week" ? "Add to week" : "Add memory");
+  }
 
   if (lastPageTab !== null && lastPageTab !== page && !motion.matches) {
-    const incoming = page === "memories" ? memEl : page === "week" ? weekEl : homeEl;
+    const incoming = page === "memories" ? memEl : page === "week" ? weekEl : page === "faith" ? faithEl : homeEl;
     const forward = NAV_TABS.indexOf(page) > NAV_TABS.indexOf(lastPageTab);
     const animClass = forward ? "view-enter-forward" : "view-enter-back";
     incoming.classList.remove("view-enter-forward", "view-enter-back");
@@ -3277,14 +6669,31 @@ function showCurrentPage(focus = false) {
   }
   lastPageTab = page;
 
+  if (page !== "week" && weekSelectMode) exitWeekSelectMode();
+  if (page !== "faith") stopFaithAudio();
   if (page === "memories") {
     requestAnimationFrame(() => scrollToYear(activeYear, false));
   } else if (page === "week") {
     renderWeek();
+  } else if (page === "faith") {
+    if (!$("#app-shell").hidden) {
+      renderFaithExplore();
+      loadFaithSaved();
+      setFaithTab(activeFaithTab, false);
+      loadFaithDaily(false);
+      loadDailyHadith();
+      loadDailyDua();
+    }
   }
   if (focus) {
     window.scrollTo(0, 0);
-    const targetHeading = page === "memories" ? "#timeline-title" : page === "week" ? "#week-title" : "#home-title";
+    const targetHeading = page === "memories"
+      ? "#timeline-title"
+      : page === "week"
+        ? "#week-title"
+        : page === "faith"
+          ? "#faith-title"
+          : "#home-title";
     $(targetHeading)?.focus({ preventScroll: true });
   }
   syncClock();
@@ -3295,7 +6704,7 @@ let preferredTheme;
 try { preferredTheme = localStorage.getItem("all-our-days-theme"); } catch {}
 
 function applyTheme() {
-  const theme = preferredTheme ?? (systemTheme.matches ? "dark" : "light");
+  const theme = preferredTheme ?? "dark";
   document.documentElement.dataset.theme = theme;
   const toggle = $("#theme-toggle");
   const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
@@ -3303,7 +6712,7 @@ function applyTheme() {
   toggle.title = label;
   withIcon(toggle, theme === "dark" ? "sun" : "moon");
   $('meta[name="theme-color"]').content = theme === "dark" ? "#181116" : "#f6f0eb";
-  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png?v=2" : "assets/icon-light-180.png?v=2";
+  const iconSrc = theme === "dark" ? "assets/icon-dark-180.png?v=3" : "assets/icon-light-180.png?v=3";
   document.querySelectorAll(".sf-logo-img").forEach((img) => { img.src = iconSrc; });
   const touchIcon = $("#apple-touch-icon-link");
   if (touchIcon) touchIcon.href = iconSrc;
@@ -3351,9 +6760,17 @@ function revealVault(animate = true) {
     });
   }
   showCurrentPage(animate);
+  if (cloudMode && cloudUser) startBackgroundSync();
+  if (pendingPushMemoryId) {
+    const id = pendingPushMemoryId;
+    pendingPushMemoryId = null;
+    setTimeout(() => handlePushTarget(id), 120);
+  }
 }
 
 function lockJournal() {
+  stopFaithAudio();
+  stopGuideAudio();
   try { sessionStorage.removeItem(UNLOCK_STORAGE_KEY); } catch {}
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   const shell = $("#app-shell");
@@ -3386,10 +6803,30 @@ systemTheme.addEventListener("change", applyTheme);
 window.addEventListener("hashchange", () => showCurrentPage(true));
 document.addEventListener("visibilitychange", () => {
   syncClock();
-  if (!document.hidden && !$("#app-shell").hidden) {
+  if (document.hidden) {
+    if (pendingHeartDelta > 0) flushHeartTaps(true);
+    return;
+  }
+  if (!$("#app-shell").hidden) {
     if (cloudMode && cloudUser) syncWithCloud(false);
     else if (!cloudMode && state.lockEnabled !== false && !isWithinUnlockGrace()) lockJournal();
+    if (!$("#faith")?.hidden) loadFaithDaily(false);
   }
+});
+window.addEventListener("pagehide", () => {
+  if (pendingHeartDelta > 0) flushHeartTaps(true);
+});
+
+window.addEventListener("online", () => {
+  updateOnlineIndicator(false);
+  if (cloudMode && cloudUser && !$("#app-shell").hidden) {
+    flushOfflineQueue(true).then(() => syncWithCloud(false));
+    if (pendingHeartDelta > 0) flushHeartTaps(false);
+  }
+});
+window.addEventListener("offline", () => {
+  updateOnlineIndicator(false);
+  notify("You’re offline · vault stays readable & edits will sync later");
 });
 
 $("#theme-toggle").addEventListener("click", () => {
@@ -3445,6 +6882,23 @@ entranceForm.addEventListener("submit", (event) => {
   submitEntrance();
 });
 
+$(".brand")?.addEventListener("click", (event) => {
+  event.preventDefault();
+  if (mapDialog.open) closeDialog(mapDialog, true);
+  updateBottomTabs("home");
+  navigateToTab("home", true);
+});
+
+// Prevent iOS Safari edge-swipe back/forward gesture inside the app
+document.addEventListener("touchstart", (event) => {
+  if (event.touches.length !== 1 || $("#app-shell").hidden) return;
+  if (event.target?.closest?.("button, a, input, textarea, select, #leaflet-map")) return;
+  const x = event.touches[0].clientX;
+  if (x <= 24 || x >= window.innerWidth - 24) {
+    event.preventDefault();
+  }
+}, { passive: false });
+
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
@@ -3458,15 +6912,172 @@ document.addEventListener("click", (event) => {
     } else if (target === "memories") {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("memories");
-      if (location.hash !== "#memories") location.hash = "#memories";
+      navigateToTab("memories", true);
     } else if (target === "week") {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("week");
-      if (location.hash !== "#week") location.hash = "#week";
+      navigateToTab("week", true);
+    } else if (target === "faith") {
+      if (mapDialog.open) closeDialog(mapDialog, true);
+      updateBottomTabs("faith");
+      navigateToTab("faith", true);
     } else {
       if (mapDialog.open) closeDialog(mapDialog, true);
       updateBottomTabs("home");
-      if (location.hash) location.hash = "";
+      navigateToTab("home", true);
+    }
+  } else if (button.dataset.faithTab) {
+    setFaithTab(button.dataset.faithTab, false);
+  } else if (button.dataset.ayahStep) {
+    stepFaithAyah(Number(button.dataset.ayahStep));
+  } else if (button.id === "ayah-today-reset") {
+    faithAyahOffset = 0;
+    loadFaithDaily(false, -1);
+  } else if (button.dataset.hadithStep) {
+    stepDailyHadith(Number(button.dataset.hadithStep));
+  } else if (button.id === "hadith-today-reset") {
+    hadithOffset = 0;
+    renderDailyHadith(-1);
+  } else if (button.dataset.savedFilter) {
+    faithSavedFilter = button.dataset.savedFilter;
+    renderFaithSaved();
+  } else if (button.id === "ayah-save-btn") {
+    if (currentFaithAyah) {
+      toggleFaithSaved({
+        key: `ayah:${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`,
+        kind: "ayah",
+        title: `Surah ${currentFaithAyah.surahNameEnglish}`,
+        subtitle: `${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber}`,
+        arabic: currentFaithAyah.arabic,
+        transliteration: currentFaithAyah.transliteration || "",
+        translation: currentFaithAyah.translation,
+        audioUrl: currentFaithAyah.audioUrl || ""
+      }, button);
+    }
+  } else if (button.id === "dua-daily-save-btn") {
+    const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+    const dua = cachedDuasData?.duas?.[idx];
+    if (dua) {
+      toggleFaithSaved({
+        key: `dua:${dua.id}`,
+        kind: "dua",
+        title: dua.title,
+        subtitle: dua.repeat > 1 ? `${dua.repeat}×` : "Everyday dua",
+        arabic: dua.arabic || "",
+        transliteration: dua.transliteration || "",
+        translation: dua.translation || "",
+        audioUrl: ""
+      }, button);
+    }
+  } else if (button.id === "hadith-save-btn") {
+    const idx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+    const item = orderedCompactHadiths()[idx];
+    if (item) {
+      const num = item.number || (idx + 1);
+      toggleFaithSaved({
+        key: `hadith:${num}`,
+        kind: "hadith",
+        title: `Hadith #${num}`,
+        subtitle: `Hadith #${num}`,
+        arabic: item.arabic || "",
+        transliteration: "",
+        translation: item.english || "",
+        audioUrl: ""
+      }, button);
+    }
+  } else if (button.id === "hadith-arabic-btn") {
+    const ar = $("#hadith-arabic");
+    const card = $("#hadith-card");
+    if (ar && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const next = ar.hidden;
+        ar.hidden = !next;
+        if (next && !motion.matches) {
+          ar.classList.remove("faith-reveal-in");
+          void ar.offsetWidth;
+          ar.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(next));
+      });
+    }
+  } else if (button.id === "hadith-copy-btn") {
+    const idx = Number($("#hadith-card")?.dataset.currentHadithIdx);
+    const item = orderedCompactHadiths()[idx];
+    if (item) {
+      const text = [item.arabic, item.english].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Hadith copied")).catch(() => notify("Could not copy right now"));
+    }
+  } else if (button.id === "hadith-retry-btn") {
+    loadDailyHadith();
+  } else if (button.dataset.duaStep) {
+    stepDailyDua(Number(button.dataset.duaStep));
+  } else if (button.id === "dua-today-reset") {
+    duaDailyOffset = 0;
+    renderDailyDua(-1);
+  } else if (button.id === "dua-daily-translit-btn") {
+    const tr = $("#dua-daily-translit");
+    const card = $("#dua-daily-card");
+    if (tr && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const next = tr.hidden;
+        tr.hidden = !next;
+        if (next && !motion.matches) {
+          tr.classList.remove("faith-reveal-in");
+          void tr.offsetWidth;
+          tr.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(next));
+      });
+    }
+  } else if (button.id === "dua-daily-copy-btn") {
+    const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
+    const dua = cachedDuasData?.duas?.[idx];
+    if (dua) {
+      const text = [dua.title, dua.arabic, dua.transliteration, dua.translation].filter(Boolean).join("\n\n");
+      navigator.clipboard?.writeText(text).then(() => notify("Dua copied")).catch(() => notify("Could not copy right now"));
+    }
+  } else if (button.id === "dua-daily-all-btn") {
+    openDuasLibrary();
+  } else if (button.id === "dua-daily-retry-btn") {
+    loadDailyDua();
+  } else if (button.id === "prayers-retry-btn") {
+    loadFaithPrayers(true);
+  } else if (button.dataset.openGuide) {
+    openFaithGuide(button.dataset.openGuide);
+  } else if (button.id === "ayah-surah-btn") {
+    if (currentFaithAyah) openSurahReader(currentFaithAyah.surahNumber, currentFaithAyah.ayahNumber, currentFaithAyah.surahNumber === 1);
+  } else if (button.id === "faith-retry-btn") {
+    loadFaithDaily(true);
+  } else if (button.id === "faith-error-explore-btn") {
+    setFaithTab("explore", true);
+  } else if (button.id === "ayah-audio-btn") {
+    toggleFaithAudio();
+  } else if (button.id === "ayah-translit-btn") {
+    const el = $("#ayah-transliteration");
+    const card = $("#ayah-card");
+    if (el && card) {
+      triggerHaptic();
+      smoothResizeCard(card, () => {
+        const nextVisible = el.hidden;
+        el.hidden = !nextVisible;
+        if (nextVisible && !motion.matches) {
+          el.classList.remove("faith-reveal-in");
+          void el.offsetWidth;
+          el.classList.add("faith-reveal-in");
+        }
+        button.setAttribute("aria-pressed", String(nextVisible));
+      });
+    }
+  } else if (button.id === "ayah-copy-btn") {
+    if (currentFaithAyah) {
+      const text = `${currentFaithAyah.arabic}\n\n“${currentFaithAyah.translation}”\n— Surah ${currentFaithAyah.surahNameEnglish} (${currentFaithAyah.surahNumber}:${currentFaithAyah.ayahNumber})`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => notify("Ayah copied")).catch(() => notify("Could not copy right now"));
+      } else {
+        notify("Copy not supported in this browser");
+      }
     }
   } else if (button.dataset.weekFilter) {
     setWeekFilter(button.dataset.weekFilter);
@@ -3501,12 +7112,31 @@ document.addEventListener("click", (event) => {
       syncOvernightHint(false);
     }
   } else if (button.dataset.weekStep) {
+    exitWeekSelectMode();
     activeWeekStart = shiftIsoDate(activeWeekStart, Number(button.dataset.weekStep) * 7);
     renderWeek();
   } else if (button.id === "week-range-btn") {
+    exitWeekSelectMode();
     activeWeekStart = mondayOfDate(new Date());
     renderWeek();
     notify("Back to this week");
+  } else if (button.id === "week-select-btn") {
+    weekSelectMode = !weekSelectMode;
+    selectedWeekBlockIds.clear();
+    renderWeek();
+  } else if (button.id === "week-select-done") {
+    exitWeekSelectMode();
+    renderWeek();
+  } else if (button.id === "week-select-all") {
+    const editable = editableWeekBlocks();
+    if (selectedWeekBlockIds.size === editable.length) {
+      selectedWeekBlockIds.clear();
+    } else {
+      selectedWeekBlockIds = new Set(editable.map((b) => b.id));
+    }
+    renderWeek();
+  } else if (button.id === "week-delete-selected") {
+    deleteSelectedWeekBlocks();
   } else if (button.dataset.jumpDay) {
     const dayCard = document.querySelector(`[data-week-day="${button.dataset.jumpDay}"]`);
     dayCard?.scrollIntoView({ block: "nearest", behavior: motion.matches ? "instant" : "smooth" });
@@ -3525,6 +7155,16 @@ document.addEventListener("click", (event) => {
     if (!block) return;
     if (block.masked) {
       notify("Private block — only the owner can edit");
+      return;
+    }
+    if (weekSelectMode) {
+      if (block.weekStart !== activeWeekStart) {
+        notify("Switch to the previous week to delete that overnight shift");
+        return;
+      }
+      if (selectedWeekBlockIds.has(block.id)) selectedWeekBlockIds.delete(block.id);
+      else selectedWeekBlockIds.add(block.id);
+      renderWeek();
       return;
     }
     openScheduleEditor(block);
@@ -3553,6 +7193,25 @@ document.addEventListener("click", (event) => {
     openYearIndex();
   } else if (button.dataset.open === "search") {
     openSearch("all");
+  } else if (button.dataset.open === "activity") {
+    openActivity();
+  } else if (button.dataset.activityFilter) {
+    activityFilter = button.dataset.activityFilter;
+    document.querySelectorAll("[data-activity-filter]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.activityFilter === activityFilter));
+    });
+    renderActivityList();
+  } else if (button.id === "clear-activity-btn") {
+    clearActivityNotifications();
+  } else if (button.dataset.activityMemory) {
+    closeDialog(activityDialog, true);
+    const target = state.memories.find((m) => m.id === button.dataset.activityMemory);
+    if (target) {
+      hasUserNavigatedYear = true;
+      if (location.hash !== "#memories") navigateToTab("memories", false);
+      scrollToYear(dateParts(target.date)[0], false);
+      openMemory(target.id);
+    }
   } else if (button.dataset.filter) {
     if (button.dataset.filter !== filter) {
       filter = button.dataset.filter;
@@ -3562,10 +7221,18 @@ document.addEventListener("click", (event) => {
     homeCarousel.step(Number(button.dataset.homeStep));
   } else if (button.dataset.yearStep) {
     const next = yearList[yearList.indexOf(activeYear) + Number(button.dataset.yearStep)];
-    if (next) scrollToYear(next, true);
+    if (next) {
+      hasUserNavigatedYear = true;
+      scrollToYear(next, true);
+    }
+  } else if (button.dataset.stripYear) {
+    if (Date.now() < suppressStripClickUntil) return;
+    hasUserNavigatedYear = true;
+    scrollToYear(Number(button.dataset.stripYear), true);
   } else if (button.dataset.jumpYear) {
+    hasUserNavigatedYear = true;
     closeDialog(yearsDialog);
-    scrollToYear(Number(button.dataset.jumpYear), false);
+    scrollToYear(Number(button.dataset.jumpYear), true);
   } else if (button.dataset.who) {
     setSelectedWho(button.dataset.who);
   } else if (button.dataset.unlockMode) {
@@ -3597,7 +7264,7 @@ document.addEventListener("click", (event) => {
     searchDialog.close();
     const target = state.memories.find((m) => m.id === button.dataset.searchMemory);
     if (target) {
-      if (location.hash !== "#memories") location.hash = "#memories";
+      if (location.hash !== "#memories") navigateToTab("memories", false);
       scrollToYear(dateParts(target.date)[0], false);
       openMemory(target.id);
     }
@@ -3606,6 +7273,43 @@ document.addEventListener("click", (event) => {
   } else if (button.dataset.placeMemory) {
     mapDialog.close();
     openMemory(button.dataset.placeMemory);
+  } else if (button.id === "heart-score" || button.id === "heart-streak-pill") {
+    openHeartHistory();
+  } else if (button.id === "open-trash-btn") {
+    closeDialog(settings, true);
+    openTrash();
+  } else if (button.dataset.restoreMemory) {
+    restoreDeletedMemory(button.dataset.restoreMemory);
+  } else if (button.id === "push-toggle-btn") {
+    togglePushNotifications();
+  } else if (button.id === "push-test-btn") {
+    sendTestPush();
+  } else if (button.id === "make-cover-photo-btn") {
+    if (!photoTask && !busy && selectedPhotoIndex > 0 && selectedPhotoIndex < draftPhotos.length) {
+      const [picked] = draftPhotos.splice(selectedPhotoIndex, 1);
+      draftPhotos.unshift(picked);
+      selectedPhotoIndex = 0;
+      renderDraftPhotos();
+      notify("Set as cover photo");
+    }
+  }
+});
+
+faithGuideDialog?.addEventListener("close", stopGuideAudio);
+attachHorizontalSwipe($("#ayah-card"), stepFaithAyah);
+attachHorizontalSwipe($("#hadith-card"), stepDailyHadith);
+attachHorizontalSwipe($("#dua-daily-card"), stepDailyDua);
+
+$("#faith-tabs")?.addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const order = ["today", "prayers", "explore", "saved"];
+  const cur = order.indexOf(activeFaithTab);
+  if (event.key === "Home") setFaithTab(order[0], true);
+  else if (event.key === "End") setFaithTab(order[order.length - 1], true);
+  else {
+    const next = (cur + (event.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
+    setFaithTab(order[next], true);
   }
 });
 
@@ -3620,16 +7324,132 @@ $("#surprise-memory").addEventListener("click", () => {
 
 $("#open-anniversary-reel").addEventListener("click", () => openSearch("anniversary"));
 $("#dismiss-anniversary-banner").addEventListener("click", () => {
-  sessionStorage.setItem(`memories-sf-anniv-dismissed-${CURRENT_YEAR}`, "1");
+  sessionStorage.setItem(`memories-sf-anniv-dismissed-${new Date().getFullYear()}`, "1");
   $("#anniversary-banner").hidden = true;
 });
 
 $("#search-input").addEventListener("input", renderSearchResults);
 $("#lookup-place-btn").addEventListener("click", lookupPlaceCoordinates);
-$("#memory-place").addEventListener("input", () => {
-  $("#memory-latitude").value = "";
-  $("#memory-longitude").value = "";
-});
+
+// Smart live place autocomplete in Memory Editor
+(() => {
+  const input = $("#memory-place");
+  const sugBox = $("#place-suggestions");
+  if (!input || !sugBox) return;
+  let timer = 0;
+  let reqSeq = 0;
+  const pick = (item) => {
+    input.value = item.name;
+    $("#memory-latitude").value = item.lat.toFixed(5);
+    $("#memory-longitude").value = item.lng.toFixed(5);
+    sugBox.hidden = true;
+    syncPlacePinBadge();
+  };
+  input.addEventListener("input", () => {
+    $("#memory-latitude").value = "";
+    $("#memory-longitude").value = "";
+    syncPlacePinBadge();
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) {
+      sugBox.hidden = true;
+      return;
+    }
+    const local = localPlaceMatches(q);
+    renderPlaceSuggestions(sugBox, local, pick);
+    const seq = ++reqSeq;
+    timer = setTimeout(async () => {
+      try {
+        const remote = await fetchNominatimPlaces(q, 4);
+        if (seq !== reqSeq || document.activeElement !== input) return;
+        const merged = [...local];
+        const seen = new Set(local.map((p) => normalizePlaceText(p.name)));
+        for (const r of remote) {
+          const k = normalizePlaceText(r.name);
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(r);
+          }
+        }
+        renderPlaceSuggestions(sugBox, merged.slice(0, 5), pick);
+      } catch {}
+    }, 340);
+  });
+  input.addEventListener("blur", () => {
+    setTimeout(() => { sugBox.hidden = true; }, 160);
+  });
+})();
+
+// Smart "Type any area & go there" search bar on Places Map
+(() => {
+  const searchForm = $("#map-search-form");
+  const input = $("#map-search-input");
+  const sugBox = $("#map-search-suggestions");
+  const goBtn = $("#map-search-go");
+  if (!searchForm || !input || !sugBox) return;
+  let timer = 0;
+  let reqSeq = 0;
+  let latestMatches = [];
+
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) {
+      latestMatches = [];
+      sugBox.hidden = true;
+      return;
+    }
+    latestMatches = localPlaceMatches(q);
+    renderPlaceSuggestions(sugBox, latestMatches, goToSearchedArea);
+    const seq = ++reqSeq;
+    timer = setTimeout(async () => {
+      try {
+        const remote = await fetchNominatimPlaces(q, 5);
+        if (seq !== reqSeq) return;
+        const merged = [...latestMatches];
+        const seen = new Set(latestMatches.map((p) => normalizePlaceText(p.name)));
+        for (const r of remote) {
+          const k = normalizePlaceText(r.name);
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(r);
+          }
+        }
+        latestMatches = merged.slice(0, 5);
+        renderPlaceSuggestions(sugBox, latestMatches, goToSearchedArea);
+      } catch {}
+    }, 320);
+  });
+
+  input.addEventListener("blur", () => {
+    setTimeout(() => { sugBox.hidden = true; }, 160);
+  });
+
+  searchForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    if (latestMatches.length) {
+      goToSearchedArea(latestMatches[0]);
+      return;
+    }
+    const local = localPlaceMatches(q);
+    if (local.length) {
+      goToSearchedArea(local[0]);
+      return;
+    }
+    if (goBtn) goBtn.disabled = true;
+    try {
+      const remote = await fetchNominatimPlaces(q, 3);
+      if (remote.length) goToSearchedArea(remote[0]);
+      else notify("Area not found — try adding a town or postcode");
+    } catch {
+      notify("Could not search that area right now");
+    } finally {
+      if (goBtn) goBtn.disabled = false;
+    }
+  });
+})();
 mapDialog.addEventListener("close", () => {
   updateBottomTabs(activePageTab());
 });
@@ -3898,17 +7718,33 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
   const noteAuthor = selectedMemory.partnerNote?.author ?? partnerFor(selectedMemory.author);
   const partnerNote = text ? { author: noteAuthor, text } : null;
   setBusy(true);
+  let queuedOffline = false;
   try {
     if (cloudMode && cloudUser) {
-      await cloudSavePartnerNote(selectedMemory.id, partnerNote);
+      if (navigator.onLine === false) {
+        queuedOffline = true;
+      } else {
+        try {
+          await cloudSavePartnerNote(selectedMemory.id, partnerNote);
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
     }
+    const nowIso = new Date().toISOString();
     await persist((latest) => ({
       ...latest,
-      memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote } : entry))
+      memories: latest.memories.map((entry) => (entry.id === selectedMemory.id ? { ...entry, partnerNote, updatedAt: nowIso } : entry))
     }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "partner_note", id: selectedMemory.id, partnerNote });
+    }
     selectedMemory = state.memories.find((m) => m.id === selectedMemory.id);
     renderPartnerNote(selectedMemory);
-    notify(text ? "Note added" : "Note removed");
+    renderTimeline(activeYear);
+    refreshActivityBadge();
+    notify(queuedOffline ? "Saved offline · will sync when back online" : (text ? "Note added" : "Note removed"));
   } catch {
     notify("Could not save note");
   } finally {
@@ -3930,6 +7766,14 @@ document.querySelectorAll("dialog").forEach((dialog) => {
 });
 
 form.addEventListener("input", saveEditorDraft);
+
+$("#photo-caption-input")?.addEventListener("input", (event) => {
+  const ref = draftPhotos[selectedPhotoIndex];
+  if (!ref) return;
+  const val = event.target.value;
+  if (val.trim()) draftCaptions[ref] = val;
+  else delete draftCaptions[ref];
+});
 
 form.addEventListener("change", (event) => {
   if (event.target.name !== "precision") return;
@@ -3990,7 +7834,13 @@ $("#photos").addEventListener("change", async (event) => {
         }
         if (hash) existingHashes.add(hash);
         draftPhotos.push(ref);
-        renderDraftPhotos();
+        if (letterDraft) {
+          letterDraft = false;
+          renderEditorFormat();
+          notify("Switched to photo memory");
+        } else {
+          renderDraftPhotos();
+        }
       } catch {
         $("#editor-error").textContent = "One or more photos couldn’t be opened. Try a JPG or PNG copy.";
       }
@@ -4025,38 +7875,75 @@ form.addEventListener("submit", async (event) => {
     $("#editor-error").textContent = error.message;
     return;
   }
+  setBusy(true);
+  // If user typed a place name without picking a pin, try quick auto-pinning so it lands on the map
+  if (place && !pinned(place)) {
+    try {
+      const hits = await Promise.race([
+        fetchNominatimPlaces(place.name, 1),
+        new Promise((resolve) => setTimeout(() => resolve([]), 2400))
+      ]);
+      if (hits.length) place = { name: place.name, lat: hits[0].lat, lng: hits[0].lng };
+    } catch {}
+  }
   const existing = editingId ? state.memories.find((m) => m.id === editingId) : null;
+  const nowIso = new Date().toISOString();
+  const cleanCaptions = {};
+  for (const ref of draftPhotos) {
+    const cap = String(draftCaptions[ref] || "").trim().slice(0, 180);
+    if (cap) cleanCaptions[ref] = cap;
+  }
   const record = {
     id: editingId ?? makeId("mem"),
     title,
     story,
     date: editorDate(form.elements.precision.value),
     author: $("#memory-input-author").value,
-    photos: letterDraft ? [] : [...draftPhotos],
+    photos: [...draftPhotos],
+    captions: cleanCaptions,
     place,
     milestone: $("#memory-milestone").checked,
     partnerNote: existing?.partnerNote ?? null,
-    sample: false
+    sample: false,
+    createdAt: existing?.createdAt ?? nowIso,
+    updatedAt: nowIso
   };
-  setBusy(true);
+  let queuedOffline = false;
   try {
     if (cloudMode && cloudUser) {
-      const saved = await cloudUpsertMemory(record);
-      record.updatedAt = saved.memory?.updatedAt ?? new Date().toISOString();
+      if (navigator.onLine === false || record.photos.some((ref) => ref.startsWith("idb:"))) {
+        queuedOffline = true;
+      } else {
+        try {
+          const saved = await cloudUpsertMemory(record);
+          record.createdAt = saved.memory?.createdAt ?? record.createdAt;
+          record.updatedAt = saved.memory?.updatedAt ?? nowIso;
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
     }
     await persist((latest) => ({
       ...latest,
       memories: [...latest.memories.filter((entry) => entry.id !== record.id), record]
     }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "upsert_memory", id: record.id, record });
+    }
     clearEditorDraft();
     closeDialog(editor);
     if (reader.open) closeDialog(reader, true);
     filter = "all";
+    hasUserNavigatedYear = true;
     const targetYear = dateParts(record.date)[0];
     refreshHome();
     renderTimeline(targetYear, record.id);
-    if (location.hash !== "#memories") location.hash = "#memories";
-    notify(record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`);
+    refreshActivityBadge();
+    if (location.hash !== "#memories") navigateToTab("memories", false);
+    notify(queuedOffline
+      ? "Saved offline · will sync when back online"
+      : (record.photos.length ? `Saved to ${targetYear}` : `Letter saved to ${targetYear}`));
   } catch {
     $("#editor-error").textContent = "Couldn’t save the memory right now. Your draft is still here.";
   } finally {
@@ -4070,14 +7957,31 @@ $("#delete-memory").addEventListener("click", async () => {
     : "Delete this memory from this browser?";
   if (busy || photoTask || !editingId || !window.confirm(promptText)) return;
   setBusy(true);
+  let queuedOffline = false;
   try {
-    if (cloudMode && cloudUser) await cloudDeleteMemory(editingId);
-    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== editingId) }));
+    if (cloudMode && cloudUser) {
+      if (navigator.onLine === false) {
+        queuedOffline = true;
+      } else {
+        try {
+          await cloudDeleteMemory(editingId);
+        } catch (err) {
+          if (isNetworkError(err)) queuedOffline = true;
+          else throw err;
+        }
+      }
+    }
+    const deletedId = editingId;
+    await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => entry.id !== deletedId) }));
+    if (queuedOffline) {
+      await enqueueOfflineOp({ type: "delete_memory", id: deletedId });
+    }
     closeDialog(editor);
     if (reader.open) closeDialog(reader, true);
     refreshHome();
     renderTimeline(activeYear);
-    notify("Memory deleted");
+    refreshActivityBadge();
+    notify(queuedOffline ? "Deleted offline · will sync when back online" : "Memory deleted");
   } catch {
     $("#editor-error").textContent = "The memory couldn’t be deleted.";
   } finally {
@@ -4088,7 +7992,7 @@ $("#delete-memory").addEventListener("click", async () => {
 $("#cover-photo-input").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   event.target.value = "";
-  if (!file || busy) return;
+  if (!file || busy || !isVaultAdmin()) return;
   try {
     const { ref } = await processPhotoFile(file);
     await saveCoverPhotoNow(ref);
@@ -4136,6 +8040,11 @@ $("#cloud-logout-btn").addEventListener("click", async () => {
   if (busy) return;
   setBusy(true);
   try {
+    if (pendingHeartDelta > 0) await flushHeartTaps(false);
+    stopFaithAudio();
+    clearFaithLocalCache();
+    stopBackgroundSync();
+    clearSwPhotoCache();
     await apiFetch("/api/auth/logout", { method: "POST" });
     cloudUser = null;
     closeDialog(settings, true);
@@ -4156,7 +8065,7 @@ $("#entrance-passkey-btn").addEventListener("click", async () => {
 });
 
 $("#clear-samples").addEventListener("click", async () => {
-  if (busy || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
+  if (busy || !isVaultAdmin() || !window.confirm("Remove all fictional sample memories? Your own memories will stay.")) return;
   setBusy(true);
   try {
     await persist((latest) => ({ ...latest, memories: latest.memories.filter((entry) => !entry.sample) }));
@@ -4176,6 +8085,17 @@ window.addEventListener("pageshow", (event) => {
 });
 
 async function start() {
+  registerServiceWorker();
+  try {
+    const params = new URLSearchParams(location.search);
+    const openMem = params.get("openMemory");
+    if (openMem) {
+      pendingPushMemoryId = openMem;
+      params.delete("openMemory");
+      const cleanSearch = params.toString();
+      history.replaceState({}, "", location.pathname + (cleanSearch ? `?${cleanSearch}` : "") + location.hash);
+    }
+  } catch {}
   try {
     database = await connectDatabase();
     await hydratePhotoCache();
@@ -4185,9 +8105,12 @@ async function start() {
     notify("Browser storage is unavailable. Saving is disabled.");
   }
 
+  ensureDailyHearts();
+  updateOnlineIndicator(false);
   refreshHome();
-  renderTimeline(CURRENT_YEAR);
+  renderTimeline(defaultTimelineYear());
   renderWeek();
+  refreshActivityBadge();
   $("#unlock-app").disabled = false;
 
   // Auto-detect Cloudflare Worker cloud backend
@@ -4241,19 +8164,6 @@ async function start() {
     if (now - lastTouchEnd <= 280) event.preventDefault();
     lastTouchEnd = now;
   }, { passive: false });
-
-  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const hapticLabel = $("#ios-haptic-label");
-  function triggerHaptic() {
-    try {
-      if (!isIOS && typeof navigator.vibrate === "function") {
-        navigator.vibrate(12);
-      }
-      if (hapticLabel) {
-        hapticLabel.click();
-      }
-    } catch {}
-  }
 
   function spawnTapHeart(x, y) {
     if (!motion.matches) {
