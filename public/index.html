@@ -18,11 +18,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600;1,700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261130d">
+  <link rel="stylesheet" href="styles.css?v=20261130e">
   <title>Our Days</title>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="assets/world-land.js" defer></script>
-  <script src="app.js?v=20261130d" defer></script>
+  <script src="app.js?v=20261130e" defer></script>
 </head>
 <body>
   <section class="entrance" id="entrance" aria-labelledby="entrance-title">
@@ -970,6 +970,32 @@
         <button type="button" data-close class="icon-button" aria-label="Close guide" data-icon="close"></button>
       </header>
       <div id="faith-guide-body" class="faith-guide-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="block-action-dialog" class="sheet block-action-sheet" tabindex="-1" aria-labelledby="block-action-heading">
+    <div class="sheet-inner">
+      <div class="sheet-grabber" aria-hidden="true"><span></span></div>
+      <header class="sheet-head">
+        <div>
+          <h2 id="block-action-heading">Shift</h2>
+          <p id="block-action-subtitle" class="sheet-subtitle"></p>
+        </div>
+        <button type="button" data-close class="icon-button" aria-label="Close shift actions" data-icon="close"></button>
+      </header>
+      <div class="block-action-body">
+        <div class="settings-group">
+          <button type="button" id="block-act-edit" class="settings-row">
+            <span data-icon="edit"></span><span>Edit shift</span>
+          </button>
+          <button type="button" id="block-act-copy" class="settings-row">
+            <span data-icon="copy"></span><span id="block-act-copy-label">Copy to next day</span>
+          </button>
+          <button type="button" id="block-act-delete" class="settings-row danger">
+            <span data-icon="trash"></span><span>Delete shift</span>
+          </button>
+        </div>
+      </div>
     </div>
   </dialog>
 

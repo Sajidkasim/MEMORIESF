@@ -2263,6 +2263,68 @@ body.on-home .topbar-actions .icon-button {
 .week-day-card.is-today .week-day-title strong {
   font-size: 1.2rem;
 }
+.week-day-card.is-open-compact {
+  padding: 10px 14px;
+  gap: 0;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  box-shadow: none;
+}
+.week-day-card.is-open-compact .week-day-title strong {
+  font-size: .98rem;
+}
+.today-live-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.today-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  font-size: .74rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.today-live-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.today-live-pill strong {
+  color: var(--ink);
+  font-weight: 800;
+}
+.today-live-pill.is-sajid i { background: var(--sajid-bar); }
+.today-live-pill.is-flaka i { background: var(--flaka-bar); }
+.today-live-pill.is-sajid.is-busy {
+  background: var(--sajid-bg);
+  border-color: var(--sajid-border);
+  color: var(--sajid);
+}
+.today-live-pill.is-flaka.is-busy {
+  background: var(--flaka-bg);
+  border-color: var(--flaka-border);
+  color: var(--flaka);
+}
+.week-inner.slide-from-right { animation: week-slide-right 250ms var(--ease) both; }
+.week-inner.slide-from-left { animation: week-slide-left 250ms var(--ease) both; }
+@keyframes week-slide-right {
+  from { opacity: .45; transform: translate3d(26px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes week-slide-left {
+  from { opacity: .45; transform: translate3d(-26px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.block-action-body {
+  padding: 14px 18px max(20px, env(safe-area-inset-bottom));
+}
 .week-day-card.is-past {
   opacity: .72;
 }
@@ -2443,6 +2505,9 @@ body.on-home .topbar-actions .icon-button {
   border-left-width: 3.5px;
   text-align: left;
   background: var(--raised);
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .sched-block.owner-sajid {
   background: var(--sajid-bg);

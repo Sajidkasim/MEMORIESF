@@ -66,6 +66,7 @@ const searchDialog = $("#search-dialog");
 const mapDialog = $("#map-dialog");
 const scheduleDialog = $("#schedule-dialog");
 const templatesDialog = $("#templates-dialog");
+const blockActionDialog = $("#block-action-dialog");
 const heartsDialog = $("#hearts-dialog");
 const trashDialog = $("#trash-dialog");
 const faithGuideDialog = $("#faith-guide-dialog");
@@ -4288,6 +4289,8 @@ let weekSelectMode = false;
 let selectedWeekBlockIds = new Set();
 let editingBlockId = null;
 let editingBlockWeekStart = null;
+let actionBlockId = null;
+let suppressNextBlockClickUntil = 0;
 let scheduleBlockOwner = "sajid";
 let selectedScheduleDays = new Set([0]);
 let selectedTplDays = new Set([0, 1, 2, 3, 4]);
@@ -4744,6 +4747,47 @@ function openTemplatesDialog() {
   openDialog(templatesDialog);
 }
 
+function describeLiveStatus(allSlices, personKey, nowMin) {
+  const mine = allSlices
+    .filter((s) => s.owner === personKey || s.owner === "both")
+    .sort((a, b) => a.startMin - b.startMin);
+  const current = mine.find((s) => nowMin >= s.startMin && nowMin < s.endMin);
+  if (current) {
+    const endLabel = current.continuesNext
+      ? `${DAY_SHORT[(current.block.dayOfWeek + 1) % 7]} ${formatMin(current.block.endMin - 1440)}`
+      : formatMin(current.endMin);
+    return { busy: true, text: `busy until ${endLabel}` };
+  }
+  const upcoming = mine.find((s) => s.startMin > nowMin);
+  if (upcoming) {
+    return { busy: false, text: `free until ${formatMin(upcoming.startMin)}` };
+  }
+  return { busy: false, text: "free" };
+}
+
+function animateWeekShift(dir) {
+  if (motion.matches) return;
+  const inner = $(".week-inner");
+  if (!inner) return;
+  inner.classList.remove("slide-from-right", "slide-from-left");
+  void inner.offsetWidth;
+  inner.classList.add(dir === "right" ? "slide-from-right" : "slide-from-left");
+}
+
+function openBlockActionSheet(block) {
+  if (!block || block.masked) return;
+  actionBlockId = block.id;
+  const nextDow = (block.dayOfWeek + 1) % 7;
+  const timeText = block.endMin > 1440
+    ? `${formatMin(block.startMin)} → ${DAY_SHORT[nextDow]} ${formatMin(block.endMin - 1440)}`
+    : `${formatMin(block.startMin)}–${formatMin(block.endMin)}`;
+  const ownerName = block.owner === "sajid" ? "Sajid" : block.owner === "flaka" ? "Flaka" : "Together";
+  $("#block-action-heading").textContent = block.title;
+  $("#block-action-subtitle").textContent = `${DAY_NAMES[block.dayOfWeek]} · ${timeText} · ${ownerName}`;
+  $("#block-act-copy-label").textContent = `Copy to ${DAY_NAMES[nextDow]}`;
+  openDialog(blockActionDialog);
+}
+
 function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSelect = true) {
   const [, dm, dd] = dayIso.split("-").map(Number);
   const isToday = dayIso === todayIso;
@@ -4757,8 +4801,12 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
       ? allSlices.filter((s) => s.owner === "flaka" || s.owner === "both")
       : allSlices;
 
-  const cardClass = isToday ? "week-day-card is-today" : isPast ? "week-day-card is-past" : "week-day-card";
-  const card = element("article", cardClass);
+  const isCompactOpen = !isToday && !slices.length && weekFilter !== "free";
+  const classes = ["week-day-card"];
+  if (isToday) classes.push("is-today");
+  else if (isPast) classes.push("is-past");
+  if (isCompactOpen) classes.push("is-open-compact");
+  const card = element("article", classes.join(" "));
   card.dataset.weekDay = String(dow);
 
   const head = element("div", "week-day-head");
@@ -4793,6 +4841,17 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
   right.append(freeTag, addBtn);
   head.append(titleWrap, right);
   card.append(head);
+
+  if (isToday && weekFilter === "all") {
+    const liveRow = element("div", "today-live-row");
+    for (const [key, label] of [["sajid", "Sajid"], ["flaka", "Flaka"]]) {
+      const st = describeLiveStatus(allSlices, key, nowMin);
+      const pill = element("span", `today-live-pill is-${key}${st.busy ? " is-busy" : ""}`);
+      pill.append(element("i"), element("strong", "", label), document.createTextNode(st.text));
+      liveRow.append(pill);
+    }
+    card.append(liveRow);
+  }
 
   if (slices.length && weekFilter !== "free") {
     const lanes = element("div", "day-lanes");
@@ -4902,7 +4961,7 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
     } else {
       card.append(element("p", "day-open-note", "No 90+ minute shared windows left today"));
     }
-  } else {
+  } else if (!isCompactOpen) {
     card.append(element("p", "day-open-note", "Open all day"));
   }
   return card;
@@ -7410,14 +7469,16 @@ document.addEventListener("click", (event) => {
     showEarlierWeekDays = false;
     setWeekViewMode("week");
   } else if (button.dataset.weekStep) {
+    const delta = Number(button.dataset.weekStep);
     exitWeekSelectMode();
     showEarlierWeekDays = false;
     if (weekViewMode === "month") {
-      shiftActiveMonth(Number(button.dataset.weekStep));
+      shiftActiveMonth(delta);
     } else {
-      activeWeekStart = shiftIsoDate(activeWeekStart, Number(button.dataset.weekStep) * 7);
+      activeWeekStart = shiftIsoDate(activeWeekStart, delta * 7);
     }
     renderWeek();
+    animateWeekShift(delta > 0 ? "right" : "left");
   } else if (button.id === "week-range-btn") {
     exitWeekSelectMode();
     showEarlierWeekDays = false;
@@ -7469,6 +7530,7 @@ document.addEventListener("click", (event) => {
       endMin: Math.min(eMin, sMin + 180)
     });
   } else if (button.dataset.editBlock) {
+    if (Date.now() < suppressNextBlockClickUntil) return;
     const block = (state.scheduleBlocks ?? []).find((b) => b.id === button.dataset.editBlock);
     if (!block) return;
     if (block.masked) {
@@ -7962,6 +8024,130 @@ $("#delete-schedule-block").addEventListener("click", async () => {
     setBusy(false);
   }
 });
+
+// Long-press quick actions on shift blocks + horizontal swipe on Week/Month
+$("#block-act-edit")?.addEventListener("click", () => {
+  const block = (state.scheduleBlocks ?? []).find((b) => b.id === actionBlockId);
+  closeDialog(blockActionDialog, true);
+  if (block && !block.masked) openScheduleEditor(block);
+});
+
+$("#block-act-copy")?.addEventListener("click", async () => {
+  const block = (state.scheduleBlocks ?? []).find((b) => b.id === actionBlockId);
+  if (!block || block.masked || busy) return;
+  closeDialog(blockActionDialog);
+  const nextDow = (block.dayOfWeek + 1) % 7;
+  const nextWeek = block.dayOfWeek === 6 ? shiftIsoDate(block.weekStart, 7) : block.weekStart;
+  const copy = {
+    id: makeId("blk"),
+    weekStart: nextWeek,
+    dayOfWeek: nextDow,
+    startMin: block.startMin,
+    endMin: block.endMin,
+    owner: block.owner,
+    title: block.title,
+    isPrivate: Boolean(block.isPrivate),
+    masked: false
+  };
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) {
+      const saved = await cloudUpsertScheduleBlock(copy);
+      Object.assign(copy, saved.block);
+    }
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: [...(latest.scheduleBlocks ?? []), copy]
+    }));
+    renderWeek();
+    notify(`Copied to ${DAY_NAMES[nextDow]}`);
+  } catch (err) {
+    notify(err?.message || "Couldn’t copy shift");
+  } finally {
+    setBusy(false);
+  }
+});
+
+$("#block-act-delete")?.addEventListener("click", async () => {
+  const block = (state.scheduleBlocks ?? []).find((b) => b.id === actionBlockId);
+  if (!block || block.masked || busy) return;
+  closeDialog(blockActionDialog);
+  setBusy(true);
+  try {
+    if (cloudMode && cloudUser) await cloudDeleteScheduleBlock(block.id);
+    await persist((latest) => ({
+      ...latest,
+      scheduleBlocks: (latest.scheduleBlocks ?? []).filter((b) => b.id !== block.id)
+    }));
+    renderWeek();
+    notify(`Deleted “${block.title}”`);
+  } catch (err) {
+    notify(err?.message || "Couldn’t delete shift");
+  } finally {
+    setBusy(false);
+  }
+});
+
+(() => {
+  const scrollEl = $("#week-scroll");
+  if (!scrollEl) return;
+
+  // Horizontal swipe left/right to glide between weeks or months
+  let swStart = null;
+  scrollEl.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1 || weekSelectMode) { swStart = null; return; }
+    const t = event.touches[0];
+    if (t.clientX < 24 || t.clientX > window.innerWidth - 24) { swStart = null; return; }
+    swStart = { x: t.clientX, y: t.clientY, t: Date.now() };
+  }, { passive: true });
+  scrollEl.addEventListener("touchend", (event) => {
+    if (!swStart || !event.changedTouches.length) return;
+    const t = event.changedTouches[0];
+    const dx = t.clientX - swStart.x;
+    const dy = t.clientY - swStart.y;
+    const elapsed = Date.now() - swStart.t;
+    swStart = null;
+    if (elapsed < 600 && Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.55) {
+      const delta = dx < 0 ? 1 : -1;
+      exitWeekSelectMode();
+      showEarlierWeekDays = false;
+      if (weekViewMode === "month") shiftActiveMonth(delta);
+      else activeWeekStart = shiftIsoDate(activeWeekStart, delta * 7);
+      triggerHaptic();
+      renderWeek();
+      animateWeekShift(delta > 0 ? "right" : "left");
+    }
+  }, { passive: true });
+
+  // Long-press on any shift block to open Edit / Copy to next day / Delete
+  let holdTimer = null;
+  let holdStart = null;
+  const cancelHold = () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    holdStart = null;
+  };
+  scrollEl.addEventListener("pointerdown", (event) => {
+    if (weekSelectMode) return;
+    const blockBtn = event.target?.closest?.("[data-edit-block]");
+    if (!blockBtn) return;
+    const block = (state.scheduleBlocks ?? []).find((b) => b.id === blockBtn.dataset.editBlock);
+    if (!block || block.masked) return;
+    holdStart = { x: event.clientX, y: event.clientY };
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      suppressNextBlockClickUntil = Date.now() + 650;
+      triggerHaptic();
+      openBlockActionSheet(block);
+    }, 460);
+  }, { passive: true });
+  scrollEl.addEventListener("pointermove", (event) => {
+    if (!holdStart) return;
+    if (Math.hypot(event.clientX - holdStart.x, event.clientY - holdStart.y) > 10) cancelHold();
+  }, { passive: true });
+  scrollEl.addEventListener("pointerup", cancelHold, { passive: true });
+  scrollEl.addEventListener("pointercancel", cancelHold, { passive: true });
+  scrollEl.addEventListener("scroll", cancelHold, { passive: true });
+})();
 
 async function saveAndMaybeApplyTemplate(name, scope, blocks, applyNow) {
   const tpl = { id: makeId("tpl"), name, owner: scope, blocks };
