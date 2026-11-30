@@ -2254,7 +2254,66 @@ body.on-home .topbar-actions .icon-button {
   box-shadow: var(--card-shadow);
   animation: card-rise 380ms var(--ease) both;
 }
-.week-day-card.is-today { border-color: color-mix(in srgb, var(--accent) 44%, var(--line)); }
+.week-day-card.is-today {
+  padding: 15px 15px;
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent-soft) 58%, var(--panel)), var(--panel) 62%);
+  box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.week-day-card.is-today .week-day-title strong {
+  font-size: 1.2rem;
+}
+.week-day-card.is-past {
+  opacity: .72;
+}
+.week-section-label {
+  padding: 4px 4px 0;
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.week-earlier-toggle {
+  justify-self: center;
+  min-height: 34px;
+  padding-inline: 14px;
+  font-size: .78rem;
+  color: var(--muted);
+}
+.day-now-line {
+  position: absolute;
+  top: 2px;
+  bottom: 11px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+.day-now-line::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--accent);
+}
+.sched-now-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--button-top), var(--button));
+  color: var(--button-ink);
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
 .week-day-head {
   display: flex;
   align-items: center;

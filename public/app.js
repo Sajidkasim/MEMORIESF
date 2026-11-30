@@ -4283,6 +4283,7 @@ let activeMonthYear = new Date().getFullYear();
 let activeMonthIdx = new Date().getMonth();
 let selectedCalDate = nowDate();
 let weekFilter = "all";
+let showEarlierWeekDays = false;
 let weekSelectMode = false;
 let selectedWeekBlockIds = new Set();
 let editingBlockId = null;
@@ -4746,6 +4747,9 @@ function openTemplatesDialog() {
 function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSelect = true) {
   const [, dm, dd] = dayIso.split("-").map(Number);
   const isToday = dayIso === todayIso;
+  const isPast = dayIso < todayIso;
+  const nowDt = new Date();
+  const nowMin = nowDt.getHours() * 60 + nowDt.getMinutes();
   const freeSlots = computeDayFreeSlots(allSlices);
   const slices = weekFilter === "sajid"
     ? allSlices.filter((s) => s.owner === "sajid" || s.owner === "both")
@@ -4753,7 +4757,8 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
       ? allSlices.filter((s) => s.owner === "flaka" || s.owner === "both")
       : allSlices;
 
-  const card = element("article", isToday ? "week-day-card is-today" : "week-day-card");
+  const cardClass = isToday ? "week-day-card is-today" : isPast ? "week-day-card is-past" : "week-day-card";
+  const card = element("article", cardClass);
   card.dataset.weekDay = String(dow);
 
   const head = element("div", "week-day-head");
@@ -4833,6 +4838,11 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
     if (weekFilter === "sajid") lanes.append(sajidLane, scale);
     else if (weekFilter === "flaka") lanes.append(flakaLane, scale);
     else lanes.append(sajidLane, flakaLane, scale);
+    if (isToday) {
+      const nowLine = element("span", "day-now-line");
+      nowLine.style.left = `${lanePercent(nowMin)}%`;
+      lanes.append(nowLine);
+    }
     card.append(lanes);
 
     const blockList = element("div", "day-blocks");
@@ -4866,6 +4876,7 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
         element("span", "sched-block-title", titleText)
       );
       const meta = element("span", "sched-block-meta");
+      if (isToday && nowMin >= s.startMin && nowMin < s.endMin) meta.append(element("span", "sched-now-badge", "Now"));
       if (weekFilter === "all" && clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
       if (b.isPrivate) meta.append(withIcon(element("span", "sched-lock-icon"), "lock"));
       if (!s.fromPrev) meta.append(element("span", "sched-duration", formatDuration(b.startMin, b.endMin)));
@@ -5004,7 +5015,8 @@ function renderWeek() {
 
   const todayIso = nowDate();
   const isMonth = weekViewMode === "month";
-  if (freeStrip) freeStrip.hidden = isMonth;
+  const showTopCard = !isMonth && weekFilter !== "all";
+  if (freeStrip) freeStrip.hidden = !showTopCard;
   daysEl.hidden = isMonth;
   if (monthEl) monthEl.hidden = !isMonth;
 
@@ -5019,27 +5031,33 @@ function renderWeek() {
   }
 
   const thisMonday = mondayOfDate(new Date());
+  const isCurrentWeek = activeWeekStart === thisMonday;
   rangeLabel.textContent = formatWeekRange(activeWeekStart);
-  $("#week-range-btn").title = activeWeekStart === thisMonday ? "Current week" : "Tap to return to this week";
+  $("#week-range-btn").title = isCurrentWeek ? "Current week" : "Tap to return to this week";
 
   const byDay = projectedWeekSlices(activeWeekStart);
   const hasAnySlices = byDay.some((list) => list.length > 0);
   const eyebrow = $(".week-free-eyebrow");
 
-  // Compute shared free windows across the week (prioritising today onwards on current week)
-  const freeSuggestions = [];
-  const todayDow = activeWeekStart === thisMonday ? ((new Date().getDay() + 6) % 7) : 0;
-  const dayOrder = activeWeekStart === thisMonday
-    ? [...Array.from({ length: 7 - todayDow }, (_, i) => todayDow + i), ...Array.from({ length: todayDow }, (_, i) => i)]
+  // On the current week, focus on Today onwards (don't clutter above Today with passed days)
+  const todayDow = isCurrentWeek ? ((new Date().getDay() + 6) % 7) : 0;
+  const upcomingDows = isCurrentWeek
+    ? Array.from({ length: 7 - todayDow }, (_, i) => todayDow + i)
     : [0, 1, 2, 3, 4, 5, 6];
+  const earlierDows = isCurrentWeek
+    ? Array.from({ length: todayDow }, (_, i) => i)
+    : [];
 
-  for (const dow of dayOrder) {
-    const slots = computeDayFreeSlots(byDay[dow]);
-    for (const slot of slots) {
-      if (freeSuggestions.length >= (weekFilter === "free" ? 8 : 4)) break;
-      freeSuggestions.push({ dow, ...slot });
+  const freeSuggestions = [];
+  if (weekFilter === "free") {
+    for (const dow of upcomingDows) {
+      const slots = computeDayFreeSlots(byDay[dow]);
+      for (const slot of slots) {
+        if (freeSuggestions.length >= 8) break;
+        freeSuggestions.push({ dow, ...slot });
+      }
+      if (freeSuggestions.length >= 8) break;
     }
-    if (freeSuggestions.length >= (weekFilter === "free" ? 8 : 4)) break;
   }
 
   freeChips.replaceChildren();
@@ -5054,7 +5072,7 @@ function renderWeek() {
       const summaryText = `${describeTemplateBlocks(personBlocks)} · ${formatDuration(0, totalMin)} total`;
       freeChips.append(element("p", "free-slot-empty", summaryText));
     }
-  } else {
+  } else if (weekFilter === "free") {
     if (eyebrow) eyebrow.innerHTML = `${icon("spark")} Both free`;
     if (!hasAnySlices) {
       freeChips.append(element("p", "free-slot-empty", "Add your shifts or apply a template to instantly spot when you’re both free."));
@@ -5075,12 +5093,40 @@ function renderWeek() {
 
   daysEl.replaceChildren();
 
-  for (let dow = 0; dow < 7; dow++) {
+  let renderedUpcoming = 0;
+  for (const dow of upcomingDows) {
     const dayIso = shiftIsoDate(activeWeekStart, dow);
     const allSlices = byDay[dow];
     const freeSlots = computeDayFreeSlots(allSlices);
     if (weekFilter === "free" && !freeSlots.length) continue;
+    if (isCurrentWeek && renderedUpcoming === 1) {
+      daysEl.append(element("span", "week-section-label", "Rest of the week"));
+    }
     daysEl.append(buildWeekDayCard(activeWeekStart, dow, dayIso, allSlices, todayIso, true));
+    renderedUpcoming += 1;
+  }
+
+  if (earlierDows.length) {
+    const toggleEarlier = element(
+      "button",
+      "subtle week-earlier-toggle",
+      showEarlierWeekDays
+        ? "Hide earlier this week"
+        : `Show earlier this week (${earlierDows.length} ${earlierDows.length === 1 ? "day" : "days"})`
+    );
+    toggleEarlier.type = "button";
+    toggleEarlier.id = "toggle-earlier-week-days";
+    daysEl.append(toggleEarlier);
+
+    if (showEarlierWeekDays) {
+      for (const dow of earlierDows) {
+        const dayIso = shiftIsoDate(activeWeekStart, dow);
+        const allSlices = byDay[dow];
+        const freeSlots = computeDayFreeSlots(allSlices);
+        if (weekFilter === "free" && !freeSlots.length) continue;
+        daysEl.append(buildWeekDayCard(activeWeekStart, dow, dayIso, allSlices, todayIso, true));
+      }
+    }
   }
   syncWeekSelectUI();
 }
@@ -7351,6 +7397,9 @@ document.addEventListener("click", (event) => {
     }
   } else if (button.id === "week-view-toggle") {
     setWeekViewMode(weekViewMode === "month" ? "week" : "month");
+  } else if (button.id === "toggle-earlier-week-days") {
+    showEarlierWeekDays = !showEarlierWeekDays;
+    renderWeek();
   } else if (button.dataset.calDate) {
     syncMonthToDate(button.dataset.calDate);
     const [sy, sm, sd] = selectedCalDate.split("-").map(Number);
@@ -7358,9 +7407,11 @@ document.addEventListener("click", (event) => {
     renderWeek();
   } else if (button.dataset.openWeekFor) {
     activeWeekStart = button.dataset.openWeekFor;
+    showEarlierWeekDays = false;
     setWeekViewMode("week");
   } else if (button.dataset.weekStep) {
     exitWeekSelectMode();
+    showEarlierWeekDays = false;
     if (weekViewMode === "month") {
       shiftActiveMonth(Number(button.dataset.weekStep));
     } else {
@@ -7369,6 +7420,7 @@ document.addEventListener("click", (event) => {
     renderWeek();
   } else if (button.id === "week-range-btn") {
     exitWeekSelectMode();
+    showEarlierWeekDays = false;
     if (weekViewMode === "month") {
       syncMonthToDate(nowDate());
       activeWeekStart = mondayOfDate(new Date());
