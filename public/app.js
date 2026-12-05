@@ -1053,23 +1053,16 @@ async function flushHeartTaps(useKeepalive = false) {
     });
     if (res?.hearts) {
       const serverDay = res.heartsDay || nowDate();
-      await persist((latest) => {
-        const sameDay = latest.heartsDay === serverDay;
-        return {
-          ...latest,
-          heartsDay: serverDay,
-          heartStats: res.heartStats ?? latest.heartStats,
-          hearts: sameDay
-            ? {
-                sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(res.hearts.sajid) || 0),
-                flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(res.hearts.flaka) || 0)
-              }
-            : {
-                sajid: Number(res.hearts.sajid) || 0,
-                flaka: Number(res.hearts.flaka) || 0
-              }
-        };
-      });
+      const me = currentUserKey();
+      await persist((latest) => ({
+        ...latest,
+        heartsDay: serverDay,
+        heartStats: res.heartStats ?? latest.heartStats,
+        hearts: {
+          sajid: (Number(res.hearts.sajid) || 0) + (me === "sajid" ? pendingHeartDelta : 0),
+          flaka: (Number(res.hearts.flaka) || 0) + (me === "flaka" ? pendingHeartDelta : 0)
+        }
+      }));
       renderHeartScore();
       if (heartsDialog?.open) renderHeartHistory();
     }
@@ -3995,15 +3988,10 @@ async function syncWithCloud(full = false) {
         heartsDay: data.heartsDay || nowDate(),
         heartStats: data.heartStats ?? latest.heartStats,
         hearts: data.hearts
-          ? (latest.heartsDay === (data.heartsDay || nowDate())
-              ? {
-                  sajid: Math.max(Number(latest.hearts?.sajid) || 0, Number(data.hearts.sajid) || 0),
-                  flaka: Math.max(Number(latest.hearts?.flaka) || 0, Number(data.hearts.flaka) || 0)
-                }
-              : {
-                  sajid: Number(data.hearts.sajid) || 0,
-                  flaka: Number(data.hearts.flaka) || 0
-                })
+          ? {
+              sajid: (Number(data.hearts.sajid) || 0) + (cloudUser?.id === "sajid" ? pendingHeartDelta : 0),
+              flaka: (Number(data.hearts.flaka) || 0) + (cloudUser?.id === "flaka" ? pendingHeartDelta : 0)
+            }
           : (latest.heartsDay === nowDate() ? (latest.hearts ?? { sajid: 0, flaka: 0 }) : { sajid: 0, flaka: 0 })
       };
     });
