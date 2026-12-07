@@ -53,6 +53,7 @@ const MAX_PHOTOS = 6;
 const UNLOCK_GRACE_MS = 15 * 60 * 1000;
 const UNLOCK_STORAGE_KEY = "memories-sf-unlocked-at";
 const DRAFT_STORAGE_KEY = "memories-sf-editor-draft";
+const NOTE_DRAFT_PREFIX = "memories-sf-note-draft:";
 const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const $ = (selector) => document.querySelector(selector);
@@ -2348,20 +2349,117 @@ function editorDate(mode) {
   return date;
 }
 
+let editorInitialSnapshot = "";
+
+function editorCurrentSnapshot() {
+  return JSON.stringify({
+    title: $("#memory-input-title")?.value.trim() || "",
+    story: $("#memory-input-story")?.value.trim() || "",
+    place: $("#memory-place")?.value.trim() || "",
+    milestone: Boolean($("#memory-milestone")?.checked),
+    letterDraft: Boolean(letterDraft),
+    photos: [...draftPhotos],
+    captions: { ...draftCaptions }
+  });
+}
+
+function isEditorDirty() {
+  if (!editor?.open) return false;
+  return editorCurrentSnapshot() !== editorInitialSnapshot;
+}
+
+function noteDraftKey(memoryId) {
+  return `${NOTE_DRAFT_PREFIX}${memoryId}`;
+}
+
+function savePartnerNoteDraft() {
+  if (!selectedMemory) return;
+  const val = $("#partner-note-input")?.value ?? "";
+  try {
+    if (val.trim()) localStorage.setItem(noteDraftKey(selectedMemory.id), val);
+    else localStorage.removeItem(noteDraftKey(selectedMemory.id));
+  } catch {}
+}
+
+function readPartnerNoteDraft(memoryId) {
+  try {
+    return localStorage.getItem(noteDraftKey(memoryId)) || "";
+  } catch {
+    return "";
+  }
+}
+
+function clearPartnerNoteDraft(memoryId) {
+  if (!memoryId) return;
+  try { localStorage.removeItem(noteDraftKey(memoryId)); } catch {}
+}
+
+function isPartnerNoteDirty() {
+  const noteForm = $("#partner-note-form");
+  if (!reader?.open || !noteForm || noteForm.hidden || !selectedMemory) return false;
+  const current = ($("#partner-note-input")?.value || "").trim();
+  const saved = (selectedMemory.partnerNote?.text || "").trim();
+  return current !== saved;
+}
+
+function requestCloseDialog(dialog, { fromBackdrop = false } = {}) {
+  if (!dialog || !dialog.open || busy || photoTask) return false;
+
+  if (dialog === editor) {
+    // Never lose a memory from an accidental tap outside the sheet
+    if (fromBackdrop) return false;
+    if (isEditorDirty()) {
+      if (!window.confirm("Discard your unsaved memory changes?")) return false;
+      clearEditorDraft();
+    }
+    closeDialog(dialog);
+    return true;
+  }
+
+  if (dialog === reader) {
+    const noteOpen = !$("#partner-note-form")?.hidden;
+    // Never lose a partner note from an accidental tap outside the reader sheet
+    if (fromBackdrop && noteOpen) return false;
+    if (isPartnerNoteDirty()) {
+      if (!window.confirm("Discard your unsaved note?")) return false;
+      clearPartnerNoteDraft(selectedMemory?.id);
+    }
+    closeDialog(dialog);
+    return true;
+  }
+
+  if (dialog === scheduleDialog && fromBackdrop) {
+    if (($("#schedule-title")?.value || "").trim()) return false;
+  }
+
+  closeDialog(dialog);
+  return true;
+}
+
 function saveEditorDraft() {
   if (editingId) return;
   try {
-    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({
+    const payload = {
       title: $("#memory-input-title").value,
       story: $("#memory-input-story").value,
+      place: $("#memory-place")?.value || "",
+      latitude: $("#memory-latitude")?.value || "",
+      longitude: $("#memory-longitude")?.value || "",
+      milestone: Boolean($("#memory-milestone")?.checked),
       letterDraft,
       precision: form.elements.precision.value
-    }));
+    };
+    const hasText = payload.title.trim() || payload.story.trim() || payload.place.trim();
+    if (hasText) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    else localStorage.removeItem(DRAFT_STORAGE_KEY);
   } catch {}
 }
 
 function clearEditorDraft() {
-  try { sessionStorage.removeItem(DRAFT_STORAGE_KEY); } catch {}
+  try {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+    sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {}
 }
 
 function renderEditorFormat() {
@@ -2485,14 +2583,27 @@ function openEditor(memory = null, prefillYear = null) {
     initialDate = { mode: "day", value: nowDate() };
   }
 
-  // Restore any unsaved new-memory text draft
+  // Restore any unsaved new-memory text draft (persisted in localStorage)
+  let restoredDraft = false;
   if (!editingId) {
     try {
-      const savedDraft = JSON.parse(sessionStorage.getItem(DRAFT_STORAGE_KEY) || "null");
-      if (savedDraft && (savedDraft.title || savedDraft.story)) {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY) || sessionStorage.getItem(DRAFT_STORAGE_KEY) || "null";
+      const savedDraft = JSON.parse(raw);
+      if (savedDraft && (savedDraft.title || savedDraft.story || savedDraft.place)) {
         $("#memory-input-title").value = savedDraft.title || "";
         $("#memory-input-story").value = savedDraft.story || "";
+        if (savedDraft.place) {
+          $("#memory-place").value = savedDraft.place;
+          if ($("#memory-latitude")) $("#memory-latitude").value = savedDraft.latitude || "";
+          if ($("#memory-longitude")) $("#memory-longitude").value = savedDraft.longitude || "";
+          $("#memory-extras").open = true;
+        }
+        if (savedDraft.milestone) {
+          $("#memory-milestone").checked = true;
+          $("#memory-extras").open = true;
+        }
         letterDraft = Boolean(savedDraft.letterDraft);
+        restoredDraft = true;
       }
     } catch {}
   }
@@ -2502,7 +2613,17 @@ function openEditor(memory = null, prefillYear = null) {
   form.elements.precision.value = initialDate.mode;
   renderDateFields(initialDate);
   renderEditorFormat();
+  editorInitialSnapshot = editingId ? editorCurrentSnapshot() : JSON.stringify({
+    title: "",
+    story: "",
+    place: "",
+    milestone: false,
+    letterDraft: false,
+    photos: [],
+    captions: {}
+  });
   openDialog(editor);
+  if (restoredDraft) notify("Restored your unsaved draft");
 }
 
 /* ------------------------------------------------------------------
@@ -4724,7 +4845,7 @@ function openTemplatesDialog() {
   const who = me === "flaka" ? "Flaka" : "Sajid";
   $("#templates-heading").textContent = `${who}’s templates`;
   const sub = $("#templates-subtitle");
-  if (sub) sub.textContent = "Only visible to you. Set your days & hours once, then apply to any week.";
+  if (sub) sub.textContent = "Only visible to you. Stack as many templates as you like (e.g. Work + Gym).";
   $("#template-error").textContent = "";
   $("#template-name-input").value = "";
   selectedTplDays = new Set([0, 1, 2, 3, 4]);
@@ -5083,25 +5204,57 @@ function renderWeek() {
   $("#week-range-btn").title = isCurrentWeek ? "Current week" : "Tap to return to this week";
 
   const byDay = projectedWeekSlices(activeWeekStart);
-  const hasAnySlices = byDay.some((list) => list.length > 0);
+  const nextWeekStart = shiftIsoDate(activeWeekStart, 7);
+  const todayDow = isCurrentWeek ? ((new Date().getDay() + 6) % 7) : 0;
+  const nextByDay = isCurrentWeek && todayDow > 0 ? projectedWeekSlices(nextWeekStart) : null;
   const eyebrow = $(".week-free-eyebrow");
 
-  // On the current week, focus on Today onwards (don't clutter above Today with passed days)
-  const todayDow = isCurrentWeek ? ((new Date().getDay() + 6) % 7) : 0;
-  const upcomingDows = isCurrentWeek
-    ? Array.from({ length: 7 - todayDow }, (_, i) => todayDow + i)
-    : [0, 1, 2, 3, 4, 5, 6];
+  // On the current week, show a rolling 7-day lookahead starting from Today (flows into Next Week on Sunday/late week)
+  const upcomingEntries = [];
+  if (isCurrentWeek) {
+    for (let dow = todayDow; dow < 7; dow++) {
+      upcomingEntries.push({
+        weekStart: activeWeekStart,
+        dow,
+        dayIso: shiftIsoDate(activeWeekStart, dow),
+        slices: byDay[dow],
+        isNextWeek: false
+      });
+    }
+    if (nextByDay) {
+      for (let dow = 0; dow < todayDow; dow++) {
+        upcomingEntries.push({
+          weekStart: nextWeekStart,
+          dow,
+          dayIso: shiftIsoDate(nextWeekStart, dow),
+          slices: nextByDay[dow],
+          isNextWeek: true
+        });
+      }
+    }
+  } else {
+    for (let dow = 0; dow < 7; dow++) {
+      upcomingEntries.push({
+        weekStart: activeWeekStart,
+        dow,
+        dayIso: shiftIsoDate(activeWeekStart, dow),
+        slices: byDay[dow],
+        isNextWeek: false
+      });
+    }
+  }
+  const hasAnySlices = upcomingEntries.some((e) => e.slices.length > 0);
   const earlierDows = isCurrentWeek
     ? Array.from({ length: todayDow }, (_, i) => i)
     : [];
 
   const freeSuggestions = [];
   if (weekFilter === "free") {
-    for (const dow of upcomingDows) {
-      const slots = computeDayFreeSlots(byDay[dow]);
+    for (const entry of upcomingEntries) {
+      const slots = computeDayFreeSlots(entry.slices);
       for (const slot of slots) {
         if (freeSuggestions.length >= 8) break;
-        freeSuggestions.push({ dow, ...slot });
+        freeSuggestions.push({ dow: entry.dow, weekStart: entry.weekStart, ...slot });
       }
       if (freeSuggestions.length >= 8) break;
     }
@@ -5129,7 +5282,7 @@ function renderWeek() {
       for (const slot of freeSuggestions) {
         const chip = element("button", "free-slot-chip");
         chip.type = "button";
-        chip.dataset.planSlot = `${slot.dow}|${slot.startMin}|${slot.endMin}|${activeWeekStart}`;
+        chip.dataset.planSlot = `${slot.dow}|${slot.startMin}|${slot.endMin}|${slot.weekStart}`;
         const isAllDay = slot.startMin <= FREE_START_MIN && slot.endMin >= FREE_END_MIN;
         const label = isAllDay ? "All day" : `${formatMin(slot.startMin)}–${formatMin(slot.endMin)}`;
         chip.append(element("strong", "", DAY_SHORT[slot.dow]), document.createTextNode(label));
@@ -5140,17 +5293,20 @@ function renderWeek() {
 
   daysEl.replaceChildren();
 
-  let renderedUpcoming = 0;
-  for (const dow of upcomingDows) {
-    const dayIso = shiftIsoDate(activeWeekStart, dow);
-    const allSlices = byDay[dow];
-    const freeSlots = computeDayFreeSlots(allSlices);
+  let renderedThisWeek = 0;
+  let renderedNextWeekLabel = false;
+  for (const entry of upcomingEntries) {
+    const freeSlots = computeDayFreeSlots(entry.slices);
     if (weekFilter === "free" && !freeSlots.length) continue;
-    if (isCurrentWeek && renderedUpcoming === 1) {
+    if (isCurrentWeek && !entry.isNextWeek && renderedThisWeek === 1) {
       daysEl.append(element("span", "week-section-label", "Rest of the week"));
     }
-    daysEl.append(buildWeekDayCard(activeWeekStart, dow, dayIso, allSlices, todayIso, true));
-    renderedUpcoming += 1;
+    if (isCurrentWeek && entry.isNextWeek && !renderedNextWeekLabel) {
+      daysEl.append(element("span", "week-section-label", `Next week · ${formatWeekRange(nextWeekStart)}`));
+      renderedNextWeekLabel = true;
+    }
+    daysEl.append(buildWeekDayCard(entry.weekStart, entry.dow, entry.dayIso, entry.slices, todayIso, !entry.isNextWeek));
+    if (!entry.isNextWeek) renderedThisWeek += 1;
   }
 
   if (earlierDows.length) {
@@ -7235,7 +7391,7 @@ document.addEventListener("click", (event) => {
   if (!button) return;
 
   if (button.hasAttribute("data-close")) {
-    if (!busy && !photoTask) closeDialog(button.closest("dialog"));
+    requestCloseDialog(button.closest("dialog"), { fromBackdrop: false });
   } else if (button.dataset.nav) {
     const target = button.dataset.nav;
     if (target === "map") {
@@ -7833,9 +7989,11 @@ async function applyScheduleTemplate(tplId, weekCount = 1) {
   const weekStarts = Array.from({ length: count }, (_, i) => shiftIsoDate(activeWeekStart, i * 7));
   const weekSet = new Set(weekStarts);
   setBusy(true);
+  let addedCount = 0;
   try {
     if (cloudMode && cloudUser) {
       const res = await cloudApplyScheduleTemplate(tplId, weekStarts);
+      addedCount = typeof res.addedCount === "number" ? res.addedCount : (tpl.blocks?.length ?? 1);
       await persist((latest) => ({
         ...latest,
         scheduleBlocks: [
@@ -7844,32 +8002,38 @@ async function applyScheduleTemplate(tplId, weekCount = 1) {
         ]
       }));
     } else {
-      const ownersToReplace = tpl.owner === "both"
-        ? [...new Set((tpl.blocks ?? []).map((b) => b.owner))]
-        : [tpl.owner];
+      const existing = state.scheduleBlocks ?? [];
+      const existingKeys = new Set(
+        existing
+          .filter((b) => weekSet.has(b.weekStart) && b.owner === me)
+          .map((b) => `${b.weekStart}|${b.dayOfWeek}|${b.startMin}|${b.endMin}|${String(b.title || "").trim().toLowerCase()}`)
+      );
       const fresh = [];
       for (const wk of weekStarts) {
         for (const b of tpl.blocks ?? []) {
+          const sig = `${wk}|${b.dayOfWeek}|${b.startMin}|${b.endMin}|${String(b.title || "").trim().toLowerCase()}`;
+          if (existingKeys.has(sig)) continue;
+          existingKeys.add(sig);
           fresh.push({
             id: makeId("blk"),
             weekStart: wk,
             dayOfWeek: b.dayOfWeek,
             startMin: b.startMin,
             endMin: b.endMin,
-            owner: b.owner,
+            owner: me,
             title: b.title,
             isPrivate: Boolean(b.isPrivate),
             masked: false
           });
         }
       }
-      await persist((latest) => ({
-        ...latest,
-        scheduleBlocks: [
-          ...(latest.scheduleBlocks ?? []).filter((b) => !(weekSet.has(b.weekStart) && ownersToReplace.includes(b.owner))),
-          ...fresh
-        ]
-      }));
+      addedCount = fresh.length;
+      if (fresh.length) {
+        await persist((latest) => ({
+          ...latest,
+          scheduleBlocks: [...(latest.scheduleBlocks ?? []), ...fresh]
+        }));
+      }
     }
     closeDialog(templatesDialog);
     renderWeek();
@@ -7882,7 +8046,11 @@ async function applyScheduleTemplate(tplId, weekCount = 1) {
         });
       });
     }
-    notify(count > 1 ? `Applied “${tpl.name}” across ${count} weeks` : `Applied “${tpl.name}” to ${formatWeekRange(activeWeekStart)}`);
+    if (addedCount === 0) {
+      notify(`“${tpl.name}” is already on ${formatWeekRange(activeWeekStart)}`);
+    } else {
+      notify(count > 1 ? `Added “${tpl.name}” across ${count} weeks` : `Added “${tpl.name}” to ${formatWeekRange(activeWeekStart)}`);
+    }
   } catch (err) {
     $("#template-error").textContent = err?.message || "Couldn’t apply template right now.";
   } finally {
@@ -8234,14 +8402,23 @@ $("#add-partner-note").addEventListener("click", () => {
   if (!selectedMemory) return;
   const noteAuthor = selectedMemory.partnerNote?.author ?? partnerFor(selectedMemory.author);
   $("#partner-note-label").textContent = `${noteAuthor}’s note`;
-  $("#partner-note-input").value = selectedMemory.partnerNote?.text ?? "";
+  const savedDraft = readPartnerNoteDraft(selectedMemory.id);
+  $("#partner-note-input").value = savedDraft || selectedMemory.partnerNote?.text || "";
   $("#add-partner-note").hidden = true;
   $("#partner-note-form").hidden = false;
   $("#partner-note-input").focus();
+  if (savedDraft && savedDraft.trim() !== (selectedMemory.partnerNote?.text || "").trim()) {
+    notify("Restored your unsaved note");
+  }
 });
 
+$("#partner-note-input").addEventListener("input", savePartnerNoteDraft);
+
 $("#cancel-partner-note").addEventListener("click", () => {
-  if (selectedMemory) renderPartnerNote(selectedMemory);
+  if (!selectedMemory) return;
+  if (isPartnerNoteDirty() && !window.confirm("Discard your unsaved note?")) return;
+  clearPartnerNoteDraft(selectedMemory.id);
+  renderPartnerNote(selectedMemory);
 });
 
 $("#partner-note-form").addEventListener("submit", async (event) => {
@@ -8273,6 +8450,7 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
     if (queuedOffline) {
       await enqueueOfflineOp({ type: "partner_note", id: selectedMemory.id, partnerNote });
     }
+    clearPartnerNoteDraft(selectedMemory.id);
     selectedMemory = state.memories.find((m) => m.id === selectedMemory.id);
     renderPartnerNote(selectedMemory);
     renderTimeline(activeYear);
@@ -8288,11 +8466,11 @@ $("#partner-note-form").addEventListener("submit", async (event) => {
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
-    if (!busy && !photoTask) closeDialog(dialog);
+    requestCloseDialog(dialog, { fromBackdrop: false });
   });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog && dialog.classList.contains("sheet") && !busy && !photoTask) {
-      closeDialog(dialog);
+    if (event.target === dialog && dialog.classList.contains("sheet")) {
+      requestCloseDialog(dialog, { fromBackdrop: true });
     }
   });
   dialog.addEventListener("close", syncSheetScale);

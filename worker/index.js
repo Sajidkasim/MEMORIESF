@@ -1324,7 +1324,7 @@ async function handleApi(request, env, url, ctx) {
     return json({ ok: true, id, deletedAt: now });
   }
 
-  // POST /api/schedule/templates/:id/apply (only own templates; replaces only own blocks)
+  // POST /api/schedule/templates/:id/apply (only own templates; stacks onto existing shifts without wiping them)
   const schedTplApplyMatch = path.match(/^\/api\/schedule\/templates\/([a-zA-Z0-9_-]{3,80})\/apply$/);
   if (schedTplApplyMatch && method === "POST") {
     const id = schedTplApplyMatch[1];
@@ -1339,37 +1339,41 @@ async function handleApi(request, env, url, ctx) {
 
     let tplBlocks = [];
     try { tplBlocks = JSON.parse(tpl.blocks_json || "[]"); } catch {}
-    const ownersToReplace = [user.id];
+
+    const placeholders = weekStarts.map(() => "?").join(", ");
+    const existingRes = await env.DB.prepare(
+      `SELECT week_start, day_of_week, start_min, end_min, title FROM schedule_blocks
+       WHERE week_start IN (${placeholders}) AND owner = ? AND deleted_at IS NULL`
+    ).bind(...weekStarts, user.id).all();
+    const existingKeys = new Set(
+      (existingRes.results ?? []).map((r) => `${r.week_start}|${r.day_of_week}|${r.start_min}|${r.end_min}|${String(r.title || "").trim().toLowerCase()}`)
+    );
 
     const now = new Date().toISOString();
     const statements = [];
     for (const weekStart of weekStarts) {
-      for (const o of ownersToReplace) {
-        statements.push(
-          env.DB.prepare("UPDATE schedule_blocks SET deleted_at = ?, updated_by = ?, updated_at = ? WHERE week_start = ? AND owner = ? AND deleted_at IS NULL")
-            .bind(now, user.id, now, weekStart, o)
-        );
-      }
       for (const b of tplBlocks) {
+        const sig = `${weekStart}|${b.dayOfWeek}|${b.startMin}|${b.endMin}|${String(b.title || "").trim().toLowerCase()}`;
+        if (existingKeys.has(sig)) continue;
+        existingKeys.add(sig);
         const bId = `blk_${randomBase64Url(9)}`;
-        const bOwner = user.id;
         statements.push(
           env.DB.prepare(
             `INSERT INTO schedule_blocks (
                id, week_start, day_of_week, start_min, end_min, owner, title, is_private, updated_by, updated_at, deleted_at
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-          ).bind(bId, weekStart, b.dayOfWeek, b.startMin, b.endMin, bOwner, b.title, b.isPrivate ? 1 : 0, user.id, now)
+          ).bind(bId, weekStart, b.dayOfWeek, b.startMin, b.endMin, user.id, b.title, b.isPrivate ? 1 : 0, user.id, now)
         );
       }
     }
     if (statements.length) await env.DB.batch(statements);
 
-    const placeholders = weekStarts.map(() => "?").join(", ");
     const fresh = await env.DB.prepare(
       `SELECT * FROM schedule_blocks WHERE week_start IN (${placeholders}) AND deleted_at IS NULL`
     ).bind(...weekStarts).all();
     return json({
       ok: true,
+      addedCount: statements.length,
       weekStart: weekStarts[0],
       weekStarts,
       blocks: (fresh.results ?? []).map((r) => serializeScheduleBlock(r, user.id))
