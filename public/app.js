@@ -1521,15 +1521,7 @@ function renderYearChapter(year, entries) {
       if (!hideSoleMomentsHeader) {
         box.append(element("h3", "chapter-group-label", group.label));
       }
-      const photoCount = group.items.filter((m) => memoryPhotos(m).length > 0).length;
-      const isPhotoHeavyDense = group.items.length >= 3 && photoCount >= Math.ceil(group.items.length * 0.6);
-      const isLetterGroup = photoCount === 0;
-      const gridClass = isPhotoHeavyDense
-        ? "chapter-cards dense-grid"
-        : isLetterGroup
-          ? "chapter-cards journal-grid"
-          : "chapter-cards";
-      const cards = element("div", gridClass);
+      const cards = element("div", "chapter-cards");
       for (const memory of group.items) cards.append(renderMemoryCard(memory));
       box.append(cards);
       inner.append(box);
