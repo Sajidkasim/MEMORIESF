@@ -4857,7 +4857,7 @@ function describeLiveStatus(allSlices, personKey, nowMin) {
     const endLabel = current.continuesNext
       ? `${DAY_SHORT[(current.block.dayOfWeek + 1) % 7]} ${formatMin(current.block.endMin - 1440)}`
       : formatMin(current.endMin);
-    return { busy: true, text: `busy until ${endLabel}` };
+    return { busy: true, text: `until ${endLabel}` };
   }
   const upcoming = mine.find((s) => s.startMin > nowMin);
   if (upcoming) {
@@ -4945,65 +4945,71 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
 
   if (isToday && weekFilter === "all") {
     const liveRow = element("div", "today-live-row");
-    for (const [key, label] of [["sajid", "Sajid"], ["flaka", "Flaka"]]) {
+    const pairs = [["sajid", "Sajid"], ["flaka", "Flaka"]];
+    pairs.forEach(([key, label], idx) => {
+      if (idx > 0) liveRow.append(element("span", "today-live-sep", "·"));
       const st = describeLiveStatus(allSlices, key, nowMin);
-      const pill = element("span", `today-live-pill is-${key}${st.busy ? " is-busy" : ""}`);
-      pill.append(element("i"), element("strong", "", label), document.createTextNode(st.text));
-      liveRow.append(pill);
-    }
+      const item = element("span", `today-live-item is-${key}${st.busy ? " is-busy" : ""}`);
+      item.append(element("i"), element("strong", "", label), document.createTextNode(st.text));
+      liveRow.append(item);
+    });
     card.append(liveRow);
   }
 
   if (slices.length && weekFilter !== "free") {
-    const lanes = element("div", "day-lanes");
-    lanes.setAttribute("aria-hidden", "true");
-    if (weekFilter === "all") {
-      for (const [cs, ce] of clashZones) {
-        const left = lanePercent(cs);
-        const width = Math.max(1.5, lanePercent(ce) - left);
-        const zone = element("span", "day-clash-zone");
-        zone.style.left = `${left}%`;
-        zone.style.width = `${width}%`;
-        lanes.append(zone);
+    const hasBothPeople = slices.some((s) => s.owner === "sajid") && slices.some((s) => s.owner === "flaka");
+    const showLanes = isToday || hasBothPeople;
+    if (showLanes) {
+      const lanes = element("div", "day-lanes");
+      lanes.setAttribute("aria-hidden", "true");
+      if (weekFilter === "all") {
+        for (const [cs, ce] of clashZones) {
+          const left = lanePercent(cs);
+          const width = Math.max(1.5, lanePercent(ce) - left);
+          const zone = element("span", "day-clash-zone");
+          zone.style.left = `${left}%`;
+          zone.style.width = `${width}%`;
+          lanes.append(zone);
+        }
       }
-    }
 
-    const sajidLane = element("div", "day-lane");
-    const flakaLane = element("div", "day-lane");
-    for (const s of slices) {
-      const left = lanePercent(s.startMin);
-      const width = Math.max(2, lanePercent(s.endMin) - left);
-      const edgeClass = s.continuesNext ? " continues-next" : s.fromPrev ? " from-prev" : "";
-      if (s.owner === "sajid" || s.owner === "both") {
-        const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-sajid") + edgeClass);
-        seg.style.left = `${left}%`;
-        seg.style.width = `${width}%`;
-        sajidLane.append(seg);
+      const sajidLane = element("div", "day-lane");
+      const flakaLane = element("div", "day-lane");
+      for (const s of slices) {
+        const left = lanePercent(s.startMin);
+        const width = Math.max(2, lanePercent(s.endMin) - left);
+        const edgeClass = s.continuesNext ? " continues-next" : s.fromPrev ? " from-prev" : "";
+        if (s.owner === "sajid" || s.owner === "both") {
+          const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-sajid") + edgeClass);
+          seg.style.left = `${left}%`;
+          seg.style.width = `${width}%`;
+          sajidLane.append(seg);
+        }
+        if (s.owner === "flaka" || s.owner === "both") {
+          const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-flaka") + edgeClass);
+          seg.style.left = `${left}%`;
+          seg.style.width = `${width}%`;
+          flakaLane.append(seg);
+        }
       }
-      if (s.owner === "flaka" || s.owner === "both") {
-        const seg = element("span", (s.owner === "both" ? "day-lane-seg is-both" : "day-lane-seg is-flaka") + edgeClass);
-        seg.style.left = `${left}%`;
-        seg.style.width = `${width}%`;
-        flakaLane.append(seg);
+      const scale = element("div", "day-lane-scale");
+      scale.append(
+        element("span", "", "00:00"),
+        element("span", "", "06:00"),
+        element("span", "", "12:00"),
+        element("span", "", "18:00"),
+        element("span", "", "24:00")
+      );
+      if (weekFilter === "sajid" || (!hasBothPeople && slices.every((s) => s.owner === "sajid"))) lanes.append(sajidLane, scale);
+      else if (weekFilter === "flaka" || (!hasBothPeople && slices.every((s) => s.owner === "flaka"))) lanes.append(flakaLane, scale);
+      else lanes.append(sajidLane, flakaLane, scale);
+      if (isToday) {
+        const nowLine = element("span", "day-now-line");
+        nowLine.style.left = `${lanePercent(nowMin)}%`;
+        lanes.append(nowLine);
       }
+      card.append(lanes);
     }
-    const scale = element("div", "day-lane-scale");
-    scale.append(
-      element("span", "", "00:00"),
-      element("span", "", "06:00"),
-      element("span", "", "12:00"),
-      element("span", "", "18:00"),
-      element("span", "", "24:00")
-    );
-    if (weekFilter === "sajid") lanes.append(sajidLane, scale);
-    else if (weekFilter === "flaka") lanes.append(flakaLane, scale);
-    else lanes.append(sajidLane, flakaLane, scale);
-    if (isToday) {
-      const nowLine = element("span", "day-now-line");
-      nowLine.style.left = `${lanePercent(nowMin)}%`;
-      lanes.append(nowLine);
-    }
-    card.append(lanes);
 
     const blockList = element("div", "day-blocks");
     for (const s of slices) {
@@ -5040,8 +5046,7 @@ function buildWeekDayCard(weekStart, dow, dayIso, allSlices, todayIso, allowSele
       if (weekFilter === "all" && clashingIds.has(b.id)) meta.append(element("span", "sched-clash-badge", "Clash"));
       if (b.isPrivate) meta.append(withIcon(element("span", "sched-lock-icon"), "lock"));
       if (!s.fromPrev) meta.append(element("span", "sched-duration", formatDuration(b.startMin, b.endMin)));
-      const ownerName = b.owner === "sajid" ? "Sajid" : b.owner === "flaka" ? "Flaka" : "Together";
-      meta.append(element("span", "sched-owner-tag", ownerName));
+      if (b.owner === "both") meta.append(element("span", "sched-owner-tag", "Together"));
 
       btn.append(main, meta);
       blockList.append(btn);
@@ -5301,26 +5306,36 @@ function renderWeek() {
     if (!entry.isNextWeek) renderedThisWeek += 1;
   }
 
+  const footLinks = element("div", "week-foot-links");
   if (earlierDows.length) {
     const toggleEarlier = element(
       "button",
-      "subtle week-earlier-toggle",
+      "week-foot-link",
       showEarlierWeekDays
         ? "Hide earlier this week"
-        : `Show earlier this week (${earlierDows.length} ${earlierDows.length === 1 ? "day" : "days"})`
+        : `Earlier this week (${earlierDows.length}d)`
     );
     toggleEarlier.type = "button";
     toggleEarlier.id = "toggle-earlier-week-days";
-    daysEl.append(toggleEarlier);
+    footLinks.append(toggleEarlier);
+  }
+  const canBulkSelect = editableWeekBlocks().length > 0 && weekFilter !== "free";
+  if (canBulkSelect) {
+    const selLink = element("button", "week-foot-link", weekSelectMode ? "Done selecting" : "Select to delete");
+    selLink.type = "button";
+    selLink.id = "week-select-btn";
+    selLink.setAttribute("aria-pressed", String(weekSelectMode));
+    footLinks.append(selLink);
+  }
+  if (footLinks.children.length) daysEl.append(footLinks);
 
-    if (showEarlierWeekDays) {
-      for (const dow of earlierDows) {
-        const dayIso = shiftIsoDate(activeWeekStart, dow);
-        const allSlices = byDay[dow];
-        const freeSlots = computeDayFreeSlots(allSlices);
-        if (weekFilter === "free" && !freeSlots.length) continue;
-        daysEl.append(buildWeekDayCard(activeWeekStart, dow, dayIso, allSlices, todayIso, true));
-      }
+  if (earlierDows.length && showEarlierWeekDays) {
+    for (const dow of earlierDows) {
+      const dayIso = shiftIsoDate(activeWeekStart, dow);
+      const allSlices = byDay[dow];
+      const freeSlots = computeDayFreeSlots(allSlices);
+      if (weekFilter === "free" && !freeSlots.length) continue;
+      daysEl.append(buildWeekDayCard(activeWeekStart, dow, dayIso, allSlices, todayIso, true));
     }
   }
   syncWeekSelectUI();
