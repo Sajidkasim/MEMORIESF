@@ -5910,7 +5910,7 @@ function syncTodaySaveButtons() {
     syncSingleSaveButton($("#ayah-save-btn"), $("#ayah-save-icon"), $("#ayah-save-label"), isFaithSaved(key));
   }
   const duaIdx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
-  const dua = cachedDuasData?.duas?.[duaIdx];
+  const dua = orderedDailyDuas()[duaIdx];
   if (dua) {
     const key = `dua:${dua.id}`;
     syncSingleSaveButton($("#dua-daily-save-btn"), $("#dua-daily-save-icon"), $("#dua-daily-save-label"), isFaithSaved(key));
@@ -6795,12 +6795,32 @@ async function fetchHadithsData() {
   return payload;
 }
 
+// Curated Sahih / strong Hasan hadiths from Imam An-Nawawi's 40 focused on intentions,
+// mercy, love, good character, patience, gratitude, charity & closeness to Allah
+// (excludes heavy legal/punishment/warfare rulings like #8, #14, #17, #33 and weak #41)
+const CURATED_DAILY_HADITH_NUMS = [
+  1, 7, 13, 15, 16, 18, 21, 23, 26, 27, 35, 36, 37, 38, 39, 40, 42,
+  3, 6, 9, 10, 11, 12, 19, 22, 24, 25, 31
+];
+const CURATED_DAILY_DUA_CATS = new Set([
+  "morning", "evening", "gratitude", "guidance", "forgiveness", "protection",
+  "parents", "marriage", "knowledge", "dhikr", "sleep", "home", "children",
+  "night_prayer", "quran_recitation", "prayer", "after_prayer", "travel"
+]);
+
 function orderedCompactHadiths() {
   const raw = cachedHadithsData?.hadiths ?? [];
-  // Prefer concise, crisp hadiths (<= 460 chars) in the swipe deck while still keeping longer ones readable
-  const concise = raw.filter((h) => (h.english || "").length <= 460);
-  const longer = raw.filter((h) => (h.english || "").length > 460);
-  return concise.length >= 12 ? [...concise, ...longer] : raw;
+  if (!raw.length) return [];
+  const byNum = new Map(raw.map((h) => [Number(h.number), h]));
+  const curated = CURATED_DAILY_HADITH_NUMS.map((n) => byNum.get(n)).filter(Boolean);
+  return curated.length >= 12 ? curated : raw;
+}
+
+function orderedDailyDuas() {
+  const raw = cachedDuasData?.duas ?? [];
+  if (!raw.length) return [];
+  const daily = raw.filter((d) => CURATED_DAILY_DUA_CATS.has(String(d.category || "").toLowerCase()));
+  return daily.length >= 12 ? daily : raw;
 }
 
 function renderDailyHadith(slideDir = 0) {
@@ -6819,7 +6839,7 @@ function renderDailyHadith(slideDir = 0) {
     card.hidden = false;
     $("#hadith-heading").textContent = hadithOffset === 0 ? "Hadith of the day" : "Hadith";
     $("#hadith-today-reset").hidden = hadithOffset === 0;
-    $("#hadith-counter").textContent = `#${item.number || (idx + 1)}`;
+    $("#hadith-counter").textContent = `${idx + 1} / ${len}`;
 
     const cleanHtml = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim();
     const arEl = $("#hadith-arabic");
@@ -6836,7 +6856,7 @@ function renderDailyHadith(slideDir = 0) {
     }
 
     $("#hadith-text").textContent = cleanHtml(item.english);
-    $("#hadith-ref").textContent = `Hadith ${item.number || (idx + 1)} of ${len}`;
+    $("#hadith-ref").textContent = `An-Nawawi · Hadith #${item.number || (idx + 1)}`;
     card.dataset.currentHadithIdx = String(idx);
     syncTodaySaveButtons();
   };
@@ -6871,7 +6891,7 @@ function stepDailyHadith(step) {
 /* --- Swipeable Dua of the Day --- */
 
 function renderDailyDua(slideDir = 0) {
-  const list = cachedDuasData?.duas ?? [];
+  const list = orderedDailyDuas();
   if (!list.length) return;
   const dayIdx = faithCivilDayIndex();
   const len = list.length;
@@ -7450,7 +7470,7 @@ document.addEventListener("click", (event) => {
     }
   } else if (button.id === "dua-daily-save-btn") {
     const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
-    const dua = cachedDuasData?.duas?.[idx];
+    const dua = orderedDailyDuas()[idx];
     if (dua) {
       toggleFaithSaved({
         key: `dua:${dua.id}`,
@@ -7527,7 +7547,7 @@ document.addEventListener("click", (event) => {
     }
   } else if (button.id === "dua-daily-copy-btn") {
     const idx = Number($("#dua-daily-card")?.dataset.currentDuaIdx);
-    const dua = cachedDuasData?.duas?.[idx];
+    const dua = orderedDailyDuas()[idx];
     if (dua) {
       const text = [dua.title, dua.arabic, dua.transliteration, dua.translation].filter(Boolean).join("\n\n");
       navigator.clipboard?.writeText(text).then(() => notify("Dua copied")).catch(() => notify("Could not copy right now"));
