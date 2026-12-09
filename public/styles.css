@@ -3287,57 +3287,277 @@ body.on-home .topbar-actions .icon-button {
   margin-top: 6px;
 }
 
-/* Explore Cards */
-.faith-explore-intro {
-  margin: 0;
-  color: var(--muted);
-  font-size: .88rem;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.faith-explore-grid {
+/* Faith Learning / Explore System */
+.faith-learn-wrap {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
-@media (min-width: 640px) {
-  .faith-explore-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.learn-progress-card {
+  display: grid;
+  gap: 9px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent-soft) 50%, var(--panel)), var(--panel) 68%);
+  box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-rim);
 }
-.explore-card {
+.learn-progress-top {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 17px 16px 16px;
-  border-radius: 20px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learn-progress-eyebrow {
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.learn-progress-count {
+  font-size: .82rem;
+  font-weight: 750;
+  color: var(--ink);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.learn-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  overflow: hidden;
+}
+.learn-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--button));
+  transition: width 380ms var(--ease);
+}
+.learn-progress-sub {
+  margin: 0;
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.learn-section {
+  display: grid;
+  gap: 9px;
+}
+.learn-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+.learn-section-label {
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.learn-section-count {
+  font-size: .72rem;
+  font-weight: 750;
+  color: var(--accent);
+}
+.learn-list {
+  display: grid;
+  gap: 10px;
+}
+.learn-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 14px 15px;
+  border-radius: 18px;
   border: 1px solid var(--line-strong);
   background: var(--panel);
   box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-rim);
+  text-align: left;
+  transition: transform 200ms var(--spring), border-color 180ms ease;
 }
-.explore-card-head {
+.learn-card:active { transform: scale(.985); }
+.learn-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learn-card-tag {
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.learn-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: .76rem;
+  font-weight: 750;
+  color: var(--accent);
+}
+.learn-card-cta svg { width: 14px; height: 14px; }
+.learn-card h2 {
+  margin: 0;
+  font: 700 1.1rem/1.18 var(--serif);
+  letter-spacing: -.015em;
+  color: var(--ink);
+}
+.learn-card-desc {
+  margin: 0;
+  font-size: .84rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.learn-completed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  text-align: left;
+}
+.learn-completed-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.learn-done-dot {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.learn-done-dot svg { width: 13px; height: 13px; stroke-width: 2.6; }
+.learn-completed-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.learn-completed-copy strong {
+  font-size: .92rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.learn-completed-copy small {
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.learn-recap-pill {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  font-size: .74rem;
+  font-weight: 750;
+  color: var(--ink);
+}
+.learn-all-done {
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--accent-soft) 28%, var(--panel));
+  text-align: center;
   display: grid;
   gap: 4px;
 }
-.explore-provider {
+.learn-all-done strong { font-size: .96rem; color: var(--ink); }
+.learn-all-done p { margin: 0; font-size: .82rem; color: var(--muted); }
+.guide-essential-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
   color: var(--accent);
-  font-size: .7rem;
+  font-size: .64rem;
   font-weight: 800;
-  letter-spacing: .08em;
+  letter-spacing: .05em;
   text-transform: uppercase;
+  margin-left: 6px;
+  vertical-align: middle;
 }
-.explore-card h2 {
-  margin: 0;
-  font: 700 1.2rem/1.18 var(--serif);
-  letter-spacing: -.02em;
+.guide-group-title {
+  margin: 8px 2px 0;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.guide-rule-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+}
+.guide-rule-card.is-safe {
+  border-left-color: var(--sajid-bar);
+  background: color-mix(in srgb, var(--sajid-bg) 42%, var(--bg));
+}
+.guide-rule-card strong {
+  font-size: .92rem;
+  font-weight: 750;
   color: var(--ink);
 }
-.explore-intro {
+.guide-rule-card p {
   margin: 0;
-  color: color-mix(in srgb, var(--ink) 84%, var(--muted));
-  font-size: .9rem;
-  font-weight: 500;
-  line-height: 1.58;
+  font-size: .84rem;
+  line-height: 1.52;
+  color: var(--muted);
+}
+.guide-complete-box {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--accent-soft) 32%, var(--bg));
+  text-align: center;
+}
+.guide-complete-box .primary {
+  width: 100%;
+  min-height: 44px;
+  gap: 7px;
+}
+.guide-complete-box .primary svg { width: 16px; height: 16px; stroke-width: 2.5; }
+.guide-complete-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: .88rem;
+  font-weight: 750;
+  color: var(--accent);
+}
+.guide-complete-status svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.guide-complete-box .text-button {
+  justify-self: center;
+  min-height: 30px;
+  font-size: .78rem;
+  color: var(--muted);
 }
 .explore-try-box {
   padding: 11px 13px;

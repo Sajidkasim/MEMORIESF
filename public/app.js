@@ -5383,34 +5383,66 @@ const FAITH_DAILY_ROTATION = [
 
 const FAITH_EXPLORE_CARDS = [
   {
+    id: "wudu",
+    section: "Purification",
+    tag: "9-step checklist",
+    title: "Wudu, step by step",
+    intro: "A calm, clear walk through every essential and prophetic step of ablution before prayer.",
+    tryThis: "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.",
+    cta: "Start lesson"
+  },
+  {
+    id: "ghusl",
+    section: "Purification",
+    tag: "8-step checklist",
+    title: "Ghusl, step by step",
+    intro: "The complete ritual bath made simple — showing the 3 essential steps alongside the full prophetic sequence.",
+    tryThis: "Remember the 3 essentials: rinse the mouth thoroughly, rinse the nose, and wash the whole body so no spot stays dry.",
+    cta: "Start lesson"
+  },
+  {
+    id: "breaks-wudu",
+    section: "Purification",
+    tag: "Quick rules",
+    title: "What breaks Wudu",
+    intro: "Clear everyday answers on what invalidates ablution — plus common myths that do not break it.",
+    tryThis: "Knowing what does not break wudu removes unnecessary doubt and keeps worship peaceful.",
+    cta: "Start lesson"
+  },
+  {
+    id: "breaks-ghusl",
+    section: "Purification",
+    tag: "Quick rules",
+    title: "What breaks Ghusl",
+    intro: "When a full ritual bath becomes required, when it is recommended, and when simple wudu is enough.",
+    tryThis: "Keep these few clear rules in mind so you always know with certainty when ghusl is needed.",
+    cta: "Start lesson"
+  },
+  {
     id: "fatihah",
+    section: "Prayer & Quran",
     tag: "7 verses · Audio & meaning",
     title: "Understanding Al-Fatihah",
-    intro: "Read the opening surah verse by verse with audio recitation, gentle reflections, and one-tap repeat so the words we say every day feel present and personal.",
+    intro: "Read the opening surah verse by verse with audio recitation, gentle reflections, and one-tap repeat.",
     tryThis: "Listen to one verse slowly and repeat it twice before your next prayer.",
-    cta: "Read & listen"
+    cta: "Start lesson"
   },
   {
     id: "salah",
+    section: "Prayer & Quran",
     tag: "Step-by-step guide",
     title: "Finding focus in salah",
-    intro: "A calm, clear walk through every posture and phrase in prayer, with Arabic, pronunciation, and meaning side by side so standing before Allah feels unhurried.",
+    intro: "A calm walk through every posture and phrase in prayer, with Arabic, pronunciation, and meaning side by side.",
     tryThis: "Before saying Allahu Akbar, take one quiet breath and remind yourself who you are standing in front of.",
-    cta: "Open guide"
-  },
-  {
-    id: "wudu",
-    tag: "9-step checklist",
-    title: "Wudu, step by step",
-    intro: "A simple step-by-step checklist for ablution, turning a quick wash into a peaceful reset before prayer.",
-    tryThis: "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.",
-    cta: "Open checklist"
+    cta: "Start lesson"
   },
   {
     id: "duas",
-    tag: "120+ authentic duas",
+    section: "Reference",
+    reference: true,
+    tag: "120+ searchable duas",
     title: "Duas for everyday life",
-    intro: "Browse and search prophetic supplications for ordinary moments — morning, evening, leaving home, travelling, feeling heavy, and winding down at night.",
+    intro: "Search prophetic supplications for morning, evening, leaving home, travel, sleep, and heavy moments.",
     tryThis: "Pick one short dua for leaving the house or before sleep and keep it in mind this week.",
     cta: "Browse duas"
   }
@@ -5489,31 +5521,35 @@ const WUDU_STEPS = [
   },
   {
     title: "Wash both hands (3×)",
-    text: "Wash your right hand up to the wrist, then your left hand, passing water between the fingers three times."
+    text: "Wash both hands up to the wrists three times, passing water between the fingers."
   },
   {
     title: "Rinse the mouth (3×)",
-    text: "Take a handful of water into your mouth, swirl it gently, and spit it out three times."
+    text: "Take water into your mouth, swirl it thoroughly (gargling if not fasting), and spit it out three times."
   },
   {
     title: "Rinse the nose (3×)",
-    text: "Gently draw a little water into your nostrils with your right hand and clear it out with your left hand three times."
+    text: "Gently draw water into the soft part of your nostrils with your right hand and clear it with your left hand three times."
   },
   {
     title: "Wash the face (3×)",
-    text: "Wash your entire face from the hairline to the chin and from ear to ear three times."
+    essential: true,
+    text: "Wash the entire face from the top of the forehead hairline to under the chin, and from earlobe to earlobe, three times so no patch stays dry."
   },
   {
-    title: "Wash the arms to the elbows (3×)",
-    text: "Wash your right arm from fingertips up to and including the elbow three times, then repeat with your left arm."
+    title: "Wash both arms to the elbows (3×)",
+    essential: true,
+    text: "Wash your right arm from the fingertips up to and including the elbow three times (removing tight rings if water won’t reach beneath), then repeat with your left arm."
   },
   {
     title: "Wipe the head and ears (1×)",
-    text: "With wet hands, wipe once from the front of the hairline to the back of the head and back to the front, then gently wipe the inside and back of both ears."
+    essential: true,
+    text: "With fresh wet hands, wipe once across the head from the front hairline to the back and forward again (at least a quarter of the head is essential), then wipe the inside and back of both ears."
   },
   {
     title: "Wash both feet to the ankles (3×)",
-    text: "Wash your right foot up to and including the ankle three times, making sure water passes between the toes, then repeat with your left foot."
+    essential: true,
+    text: "Wash your right foot up to and including the ankle three times, passing your little finger between the toes, then repeat with your left foot."
   },
   {
     title: "Closing dua",
@@ -5523,6 +5559,160 @@ const WUDU_STEPS = [
     meaning: "I bear witness that none has the right to be worshipped except Allah alone without partner, and I bear witness that Muhammad is His servant and messenger."
   }
 ];
+
+const GHUSL_STEPS = [
+  {
+    title: "Intention & Bismillah",
+    text: "Make a quiet intention in your heart to purify yourself for Allah, and say Bismillah before stepping into the shower or bath."
+  },
+  {
+    title: "Wash both hands (3×)",
+    text: "Wash both hands up to the wrists three times."
+  },
+  {
+    title: "Cleanse private areas & any impurity",
+    text: "Wash the private areas and clean away any physical impurity on the body first, then wash your hands again."
+  },
+  {
+    title: "Perform a complete Wudu",
+    text: "Perform a full Wudu as you normally do for prayer. If water pools around your feet, you can leave washing your feet until the very end."
+  },
+  {
+    title: "Rinse the mouth thoroughly (3×)",
+    essential: true,
+    text: "Take water into your mouth and gargle thoroughly (if not fasting) so water reaches every part inside the mouth, three times."
+  },
+  {
+    title: "Rinse the nose thoroughly (3×)",
+    essential: true,
+    text: "Draw water gently into the soft inner part of the nostrils so the lining becomes completely wet, then blow it out three times (gently if fasting)."
+  },
+  {
+    title: "Wash the entire body",
+    essential: true,
+    text: "Pour water over the head three times so it reaches the roots of the hair, then over the right side, then the left side. Rub gently so no single hair or patch of skin remains dry — check behind the ears, navel, under rings/piercings, and between the toes."
+  },
+  {
+    title: "Wash both feet (if delayed)",
+    text: "If you waited to wash your feet, step to a clean spot and wash your right foot then left foot up to and including the ankles."
+  }
+];
+
+const BREAKS_WUDU_GUIDE = {
+  heading: "What breaks Wudu",
+  subtitle: "Clear everyday rulings & peace of mind",
+  calloutTitle: "Keep it simple",
+  calloutText: "You stay in a state of wudu until you are certain one of the things below happened — don’t let passing doubts worry you.",
+  groups: [
+    {
+      label: "Breaks Wudu",
+      safe: false,
+      items: [
+        {
+          title: "Anything exiting the private passages",
+          text: "Urine, stool, passing wind, or any discharge from the private parts breaks wudu."
+        },
+        {
+          title: "Flowing blood, pus, or fluid from a wound",
+          text: "If blood, pus, or yellow fluid comes out of a cut or sore and flows beyond the edge of the wound, wudu breaks. A tiny drop that stays right on the spot without flowing does not."
+        },
+        {
+          title: "A mouthful of vomit",
+          text: "Vomiting food, water, or bile that fills the mouth breaks wudu. A small burp or tiny spit-up that does not fill the mouth does not."
+        },
+        {
+          title: "Deep sleep while lying down or leaning heavily",
+          text: "Sleeping flat, reclining, or leaning against a wall/cushion such that you would fall if it were removed breaks wudu. Briefly nodding off while sitting firmly upright does not."
+        },
+        {
+          title: "Loss of consciousness",
+          text: "Fainting, blacking out, or anything that removes conscious awareness breaks wudu."
+        },
+        {
+          title: "Laughing out loud during prayer",
+          text: "Audible laughter (loud enough for someone beside you to hear) during a prayer with bowing and prostration breaks both the prayer and wudu. Quietly smiling does not."
+        }
+      ]
+    },
+    {
+      label: "Does NOT break Wudu",
+      safe: true,
+      items: [
+        {
+          title: "Holding hands or showing affection to your spouse",
+          text: "Simply touching, hugging, or kissing your spouse does not break wudu as long as there is no discharge."
+        },
+        {
+          title: "Touching your own skin",
+          text: "Touching any part of your body does not break wudu."
+        },
+        {
+          title: "A tiny spot of blood that does not flow",
+          text: "If a pinprick, scratch, or gum spot stays right on the opening without spreading or flowing, your wudu remains valid."
+        },
+        {
+          title: "Crying, smiling, or trimming nails/hair",
+          text: "Tears, smiling silently, cutting nails, or trimming hair never break wudu."
+        }
+      ]
+    }
+  ]
+};
+
+const BREAKS_GHUSL_GUIDE = {
+  heading: "What breaks Ghusl",
+  subtitle: "When a full bath is required vs. not required",
+  calloutTitle: "Why knowing this helps",
+  calloutText: "Only a few specific things require a full ghusl — for everything else in daily life, normal wudu is completely enough.",
+  groups: [
+    {
+      label: "Requires Ghusl (Essential)",
+      safe: false,
+      items: [
+        {
+          title: "Intimacy between husband and wife",
+          text: "Full physical intimacy between spouses makes ghusl required for both, even if there is no release."
+        },
+        {
+          title: "Release accompanied by desire",
+          text: "Any sexual release with desire — whether awake or waking up to find wetness after sleep — makes ghusl required."
+        },
+        {
+          title: "End of menstruation",
+          text: "Once menstrual bleeding has completely stopped, perform ghusl before resuming prayer and fasting."
+        },
+        {
+          title: "End of postnatal bleeding",
+          text: "Once bleeding following childbirth ends, perform ghusl before resuming prayer."
+        }
+      ]
+    },
+    {
+      label: "Recommended times for Ghusl",
+      safe: true,
+      items: [
+        {
+          title: "Fridays, Eid & Umrah / Hajj",
+          text: "Taking a fresh ghusl before Jumu‘ah (Friday prayer), on both Eid mornings, and before entering Ihram is a beautiful prophetic practice."
+        }
+      ]
+    },
+    {
+      label: "Does NOT require Ghusl",
+      safe: true,
+      items: [
+        {
+          title: "Everyday discharge or using the bathroom",
+          text: "Normal bathroom visits or ordinary non-sexual discharge only require washing the spot and making wudu — never ghusl."
+        },
+        {
+          title: "A dream with no wetness upon waking",
+          text: "If you remember a dream after waking up but find no physical wetness on your clothes or body, ghusl is not required."
+        }
+      ]
+    }
+  ]
+};
 
 let activeFaithTab = "today";
 let loadedFaithDayKey = "";
@@ -5547,6 +5737,7 @@ let duaDailyOffset = 0;
 let activeDuaCategory = "all";
 let duaSearchQuery = "";
 let wuduCheckedSteps = new Set();
+let ghuslCheckedSteps = new Set();
 
 function faithUkDayKey(date = new Date()) {
   return FAITH_UK_DATE_FMT.format(date);
@@ -5935,6 +6126,7 @@ async function loadFaithSaved(force = false) {
   }
   faithSavedLoadedFor = userKey;
   syncTodaySaveButtons();
+  renderFaithExplore();
 
   if (cloudMode && cloudUser && navigator.onLine !== false) {
     try {
@@ -5943,10 +6135,83 @@ async function loadFaithSaved(force = false) {
         faithSavedItems = res.items;
         try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
         syncTodaySaveButtons();
+        renderFaithExplore();
       }
     } catch {}
   }
   return faithSavedItems;
+}
+
+function isLessonCompleted(lessonId) {
+  return isFaithSaved(`lesson:${lessonId}`);
+}
+
+async function toggleLessonCompleted(lessonId, triggerBtn = null) {
+  const card = FAITH_EXPLORE_CARDS.find((c) => c.id === lessonId);
+  if (!card) return;
+  const key = `lesson:${lessonId}`;
+  const existed = isFaithSaved(key);
+  triggerHaptic();
+  if (triggerBtn) pulseButtonPop(triggerBtn);
+  const item = {
+    key,
+    kind: "lesson",
+    title: card.title,
+    subtitle: card.section || "Lesson",
+    arabic: "",
+    transliteration: "",
+    translation: "",
+    audioUrl: ""
+  };
+  if (existed) {
+    faithSavedItems = faithSavedItems.filter((x) => x.key !== key);
+  } else {
+    faithSavedItems = [{ ...item, createdAt: new Date().toISOString() }, ...faithSavedItems.filter((x) => x.key !== key)];
+  }
+  try { localStorage.setItem(faithSavedStorageKey(), JSON.stringify(faithSavedItems)); } catch {}
+  renderFaithExplore();
+  notify(existed ? "Moved back to Up next" : "Lesson completed! Saved in Completed to recap anytime");
+
+  if (cloudMode && cloudUser && navigator.onLine !== false) {
+    try {
+      if (existed) {
+        await apiFetch(`/api/faith/saved/${encodeURIComponent(key)}`, { method: "DELETE" });
+      } else {
+        await apiFetch("/api/faith/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item)
+        });
+      }
+    } catch {}
+  }
+}
+
+function buildLessonCompleteBox(lessonId, onToggle) {
+  const done = isLessonCompleted(lessonId);
+  const box = element("div", "guide-complete-box");
+  if (done) {
+    const status = element("div", "guide-complete-status");
+    status.append(withIcon(element("span"), "check"), element("span", "", "Completed · Recap anytime"));
+    const undo = element("button", "text-button", "Move back to Up next");
+    undo.type = "button";
+    undo.addEventListener("click", async () => {
+      await toggleLessonCompleted(lessonId, undo);
+      if (onToggle) onToggle();
+    });
+    box.append(status, undo);
+  } else {
+    const btn = element("button", "primary btn-shine");
+    btn.type = "button";
+    btn.dataset.completeLesson = lessonId;
+    btn.append(withIcon(element("span"), "check"), element("span", "", "Mark lesson complete"));
+    btn.addEventListener("click", async () => {
+      await toggleLessonCompleted(lessonId, btn);
+      if (onToggle) onToggle();
+    });
+    box.append(btn);
+  }
+  return box;
 }
 
 async function toggleFaithSaved(item, triggerBtn = null) {
@@ -5986,13 +6251,14 @@ function renderFaithSaved() {
     btn.setAttribute("aria-pressed", String(btn.dataset.savedFilter === faithSavedFilter));
   });
 
-  const filtered = faithSavedItems.filter((item) => faithSavedFilter === "all" || item.kind === faithSavedFilter);
+  const savedBookmarks = faithSavedItems.filter((item) => item.kind !== "lesson");
+  const filtered = savedBookmarks.filter((item) => faithSavedFilter === "all" || item.kind === faithSavedFilter);
   listEl.replaceChildren();
 
   if (!filtered.length) {
     const empty = element("div", "saved-empty-card");
     empty.append(
-      element("strong", "", faithSavedItems.length ? "Nothing in this category yet" : "Nothing saved yet"),
+      element("strong", "", savedBookmarks.length ? "Nothing in this category yet" : "Nothing saved yet"),
       element("p", "", "Tap Save on any Ayah, Dua, or Hadith to keep it privately here for yourself.")
     );
     listEl.append(empty);
@@ -6095,27 +6361,120 @@ function renderFaithSaved() {
 }
 
 function renderFaithExplore() {
-  const grid = $("#faith-explore-grid");
-  if (!grid || grid.children.length) return;
-  for (const card of FAITH_EXPLORE_CARDS) {
-    const article = element("article", "explore-card");
-    const head = element("div", "explore-card-head");
-    head.append(
-      element("span", "explore-provider", card.tag),
-      element("h2", "", card.title)
+  const wrap = $("#faith-explore-grid");
+  if (!wrap) return;
+  wrap.replaceChildren();
+
+  const lessons = FAITH_EXPLORE_CARDS.filter((c) => !c.reference);
+  const references = FAITH_EXPLORE_CARDS.filter((c) => c.reference);
+  const completedLessons = lessons.filter((c) => isLessonCompleted(c.id));
+  const pendingLessons = lessons.filter((c) => !isLessonCompleted(c.id));
+  const pct = lessons.length ? Math.round((completedLessons.length / lessons.length) * 100) : 0;
+
+  // Compact personal learning progress header
+  const prog = element("section", "learn-progress-card");
+  prog.setAttribute("aria-label", "Your learning progress");
+  const progTop = element("div", "learn-progress-top");
+  progTop.append(
+    element("span", "learn-progress-eyebrow", "Your learning"),
+    element("span", "learn-progress-count", `${completedLessons.length} of ${lessons.length} completed`)
+  );
+  const track = element("div", "learn-progress-track");
+  const fill = element("div", "learn-progress-fill");
+  fill.style.width = `${pct}%`;
+  track.append(fill);
+  const subText = completedLessons.length === lessons.length
+    ? "All current lessons completed — tap any lesson below to recap anytime."
+    : "Finish lessons at your own pace. Completed ones move below so you can always recap.";
+  prog.append(progTop, track, element("p", "learn-progress-sub", subText));
+  wrap.append(prog);
+
+  // Active lessons grouped cleanly by section (scales effortlessly as new lessons are added each week)
+  if (pendingLessons.length) {
+    const bySection = new Map();
+    for (const card of pendingLessons) {
+      const sec = card.section || "Lessons";
+      if (!bySection.has(sec)) bySection.set(sec, []);
+      bySection.get(sec).push(card);
+    }
+    for (const [secName, items] of bySection.entries()) {
+      const sec = element("section", "learn-section");
+      const secHead = element("div", "learn-section-head");
+      secHead.append(
+        element("span", "learn-section-label", secName),
+        element("span", "learn-section-count", `${items.length} ${items.length === 1 ? "lesson" : "lessons"}`)
+      );
+      const list = element("div", "learn-list");
+      for (const card of items) {
+        const btn = element("button", "learn-card");
+        btn.type = "button";
+        btn.dataset.openGuide = card.id;
+        const top = element("div", "learn-card-top");
+        const cta = element("span", "learn-card-cta");
+        cta.append(element("span", "", card.cta || "Start"), withIcon(element("span"), "arrow-right"));
+        top.append(element("span", "learn-card-tag", card.tag), cta);
+        btn.append(top, element("h2", "", card.title), element("p", "learn-card-desc", card.intro));
+        list.append(btn);
+      }
+      sec.append(secHead, list);
+      wrap.append(sec);
+    }
+  } else {
+    const allDone = element("div", "learn-all-done");
+    allDone.append(
+      element("strong", "", "You’re all caught up"),
+      element("p", "", "New lessons will appear here as we add them each week.")
     );
-    const intro = element("p", "explore-intro", card.intro);
-    const tryBox = element("div", "explore-try-box");
-    tryBox.append(
-      element("strong", "", "One small thing to try"),
-      element("p", "", card.tryThis)
+    wrap.append(allDone);
+  }
+
+  // Completed section (compact recap rows — always 1 tap to revise!)
+  if (completedLessons.length) {
+    const doneSec = element("section", "learn-section");
+    const doneHead = element("div", "learn-section-head");
+    doneHead.append(
+      element("span", "learn-section-label", "Completed"),
+      element("span", "learn-section-count", `${completedLessons.length} ready to recap`)
     );
-    const btn = element("button", "subtle explore-link");
-    btn.type = "button";
-    btn.dataset.openGuide = card.id;
-    btn.append(element("span", "", card.cta), withIcon(element("span"), "arrow-right"));
-    article.append(head, intro, tryBox, btn);
-    grid.append(article);
+    const doneList = element("div", "learn-list");
+    for (const card of completedLessons) {
+      const row = element("button", "learn-completed-row");
+      row.type = "button";
+      row.dataset.openGuide = card.id;
+      const left = element("span", "learn-completed-left");
+      left.append(withIcon(element("span", "learn-done-dot"), "check"));
+      const copy = element("span", "learn-completed-copy");
+      copy.append(
+        element("strong", "", card.title),
+        element("small", "", `${card.section} · ${card.tag}`)
+      );
+      left.append(copy);
+      row.append(left, element("span", "learn-recap-pill", "Recap"));
+      doneList.append(row);
+    }
+    doneSec.append(doneHead, doneList);
+    wrap.append(doneSec);
+  }
+
+  // Always-available Reference Library (Duas)
+  if (references.length) {
+    const refSec = element("section", "learn-section");
+    const refHead = element("div", "learn-section-head");
+    refHead.append(element("span", "learn-section-label", "Reference library"));
+    const refList = element("div", "learn-list");
+    for (const card of references) {
+      const btn = element("button", "learn-card");
+      btn.type = "button";
+      btn.dataset.openGuide = card.id;
+      const top = element("div", "learn-card-top");
+      const cta = element("span", "learn-card-cta");
+      cta.append(element("span", "", card.cta), withIcon(element("span"), "arrow-right"));
+      top.append(element("span", "learn-card-tag", card.tag), cta);
+      btn.append(top, element("h2", "", card.title), element("p", "learn-card-desc", card.intro));
+      refList.append(btn);
+    }
+    refSec.append(refHead, refList);
+    wrap.append(refSec);
   }
 }
 
@@ -6329,6 +6688,16 @@ function renderSurahInSheet(surahData, highlightAyah = 0, withFatihahNotes = fal
     body.append(card);
   });
 
+  if (withFatihahNotes) {
+    const rerenderFooter = () => {
+      const existing = body.querySelector(".guide-complete-box");
+      const fresh = buildLessonCompleteBox("fatihah", rerenderFooter);
+      if (existing) existing.replaceWith(fresh);
+      else body.append(fresh);
+    };
+    rerenderFooter();
+  }
+
   if (highlightNode) {
     requestAnimationFrame(() => highlightNode.scrollIntoView({ block: "center", behavior: "instant" }));
   }
@@ -6391,14 +6760,22 @@ function openSalahGuide() {
     body.append(card);
   });
 
+  const refreshFooter = () => {
+    const existing = body.querySelector(".guide-complete-box");
+    const fresh = buildLessonCompleteBox("salah", refreshFooter);
+    if (existing) existing.replaceWith(fresh);
+    else body.append(fresh);
+  };
+  refreshFooter();
+
   openDialog(faithGuideDialog);
 }
 
-function openWuduGuide() {
+function openChecklistGuide({ lessonId, heading, subtitle, calloutText, steps, checkedSet }) {
   stopFaithAudio();
   stopGuideAudio();
-  $("#faith-guide-heading").textContent = "Wudu, step by step";
-  $("#faith-guide-subtitle").textContent = "Tap steps to follow along";
+  $("#faith-guide-heading").textContent = heading;
+  $("#faith-guide-subtitle").textContent = subtitle;
   const body = $("#faith-guide-body");
 
   const renderSteps = () => {
@@ -6406,36 +6783,39 @@ function openWuduGuide() {
     const callout = element("div", "guide-callout");
     callout.append(
       element("strong", "", "One small thing to try"),
-      element("p", "", "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.")
+      element("p", "", calloutText)
     );
     body.append(callout);
 
-    if (wuduCheckedSteps.size > 0) {
+    if (checkedSet.size > 0) {
       const resetRow = element("div", "guide-toolbar");
-      resetRow.append(element("span", "ayah-reference", `${wuduCheckedSteps.size} of ${WUDU_STEPS.length} done`));
+      resetRow.append(element("span", "ayah-reference", `${checkedSet.size} of ${steps.length} done`));
       const resetBtn = element("button", "text-button", "Reset checklist");
       resetBtn.type = "button";
       resetBtn.addEventListener("click", () => {
-        wuduCheckedSteps.clear();
+        checkedSet.clear();
         renderSteps();
       });
       resetRow.append(resetBtn);
       body.append(resetRow);
     }
 
-    WUDU_STEPS.forEach((step, idx) => {
-      const checked = wuduCheckedSteps.has(idx);
+    steps.forEach((step, idx) => {
+      const checked = checkedSet.has(idx);
       const card = element("article", `guide-step-card${checked ? " is-checked" : ""}`);
       const head = element("div", "guide-step-head");
       const titleWrap = element("div", "guide-step-title-wrap");
-      titleWrap.append(element("span", "guide-step-num", String(idx + 1)), element("h3", "", step.title));
+      const h3 = element("h3");
+      h3.append(document.createTextNode(step.title));
+      if (step.essential) h3.append(element("span", "guide-essential-badge", "Essential"));
+      titleWrap.append(element("span", "guide-step-num", String(idx + 1)), h3);
       const checkBtn = withIcon(element("button", "guide-check-btn"), "check");
       checkBtn.type = "button";
       checkBtn.setAttribute("aria-label", checked ? `Unmark step ${idx + 1}` : `Mark step ${idx + 1} complete`);
       checkBtn.setAttribute("aria-pressed", String(checked));
       checkBtn.addEventListener("click", () => {
-        if (wuduCheckedSteps.has(idx)) wuduCheckedSteps.delete(idx);
-        else wuduCheckedSteps.add(idx);
+        if (checkedSet.has(idx)) checkedSet.delete(idx);
+        else checkedSet.add(idx);
         renderSteps();
       });
       head.append(titleWrap, checkBtn);
@@ -6450,9 +6830,64 @@ function openWuduGuide() {
       if (step.meaning) card.append(element("p", "guide-meaning", `“${step.meaning}”`));
       body.append(card);
     });
+
+    body.append(buildLessonCompleteBox(lessonId, renderSteps));
   };
 
   renderSteps();
+  openDialog(faithGuideDialog);
+}
+
+function openWuduGuide() {
+  openChecklistGuide({
+    lessonId: "wudu",
+    heading: "Wudu, step by step",
+    subtitle: "9 steps · 4 essential marked",
+    calloutText: "Slow down for thirty extra seconds during wudu today and treat it as a quiet pause between your day and salah.",
+    steps: WUDU_STEPS,
+    checkedSet: wuduCheckedSteps
+  });
+}
+
+function openGhuslGuide() {
+  openChecklistGuide({
+    lessonId: "ghusl",
+    heading: "Ghusl, step by step",
+    subtitle: "8 steps · 3 essential marked",
+    calloutText: "Remember the 3 essentials: rinse the mouth thoroughly, rinse the nose, and wash the whole body so no spot stays dry.",
+    steps: GHUSL_STEPS,
+    checkedSet: ghuslCheckedSteps
+  });
+}
+
+function openRulesGuide(lessonId, guide) {
+  stopFaithAudio();
+  stopGuideAudio();
+  $("#faith-guide-heading").textContent = guide.heading;
+  $("#faith-guide-subtitle").textContent = guide.subtitle;
+  const body = $("#faith-guide-body");
+
+  const renderRules = () => {
+    body.replaceChildren();
+    const callout = element("div", "guide-callout");
+    callout.append(
+      element("strong", "", guide.calloutTitle),
+      element("p", "", guide.calloutText)
+    );
+    body.append(callout);
+
+    for (const group of guide.groups) {
+      body.append(element("h3", "guide-group-title", group.label));
+      for (const item of group.items) {
+        const card = element("article", group.safe ? "guide-rule-card is-safe" : "guide-rule-card");
+        card.append(element("strong", "", item.title), element("p", "", item.text));
+        body.append(card);
+      }
+    }
+    body.append(buildLessonCompleteBox(lessonId, renderRules));
+  };
+
+  renderRules();
   openDialog(faithGuideDialog);
 }
 
@@ -6591,6 +7026,9 @@ function openFaithGuide(id) {
   if (id === "fatihah") openSurahReader(1, 0, true);
   else if (id === "salah") openSalahGuide();
   else if (id === "wudu") openWuduGuide();
+  else if (id === "ghusl") openGhuslGuide();
+  else if (id === "breaks-wudu") openRulesGuide("breaks-wudu", BREAKS_WUDU_GUIDE);
+  else if (id === "breaks-ghusl") openRulesGuide("breaks-ghusl", BREAKS_GHUSL_GUIDE);
   else if (id === "duas") openDuasLibrary();
 }
 

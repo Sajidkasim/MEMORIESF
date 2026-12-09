@@ -1870,7 +1870,7 @@ async function handleApi(request, env, url, ctx) {
   if (method === "POST" && path === "/api/faith/saved") {
     const body = await readJsonBody(request);
     const key = String(body.key || "").trim().slice(0, 80);
-    const kind = ["ayah", "dua", "hadith"].includes(body.kind) ? body.kind : null;
+    const kind = ["ayah", "dua", "hadith", "lesson"].includes(body.kind) ? body.kind : null;
     const title = String(body.title || "").trim().slice(0, 140);
     if (!key || !kind || !title) throw new ResponseError(400, "Invalid saved item");
     const now = new Date().toISOString();

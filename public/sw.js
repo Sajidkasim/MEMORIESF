@@ -1,12 +1,12 @@
 /* Our Days — Offline PWA Shell + Private Photo Cache + iOS Web Push Service Worker */
 
-const SHELL_CACHE = "our-days-shell-v19";
+const SHELL_CACHE = "our-days-shell-v20";
 const PHOTO_CACHE = "our-days-photos-v1";
 const CORE_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=20261209a",
-  "./app.js?v=20261209a",
+  "./styles.css?v=20261209b",
+  "./app.js?v=20261209b",
   "./assets/indopak.woff2",
   "./manifest.webmanifest?v=3",
   "./assets/icon-dark-180.png?v=3",
